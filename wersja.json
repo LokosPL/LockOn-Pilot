@@ -1,7 +1,7 @@
 {
-  "wersja": "6.0.1",
-  "sha256": "4f25c022156d911600734b848afe5677301fd374f0fb0416e39250fdb0d5fa98",
-  "rozmiar": 885848,
-  "opis": "Testowa aktualizacja LockOn Pilot.\n- Sprawdzenie automatycznych aktualizacji z GitHuba.\n- Brak zmian w działaniu programu.",
+  "wersja": "6.0.2",
+  "sha256": "f793d41d3493e09cae8c1e79819c2073b69e4512f5e23a5dc51ed92fdc5f8666",
+  "rozmiar": 886115,
+  "opis": "Testowa aktualizacja 6.0.2.\n- Sprawdzenie pobierania aktualizacji.\n- Brak zmian w działaniu programu.",
   "pilne": false
 }
