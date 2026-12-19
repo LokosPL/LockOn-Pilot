@@ -1,7 +1,7 @@
 {
-  "wersja": "6.0.2",
-  "sha256": "f793d41d3493e09cae8c1e79819c2073b69e4512f5e23a5dc51ed92fdc5f8666",
-  "rozmiar": 886115,
-  "opis": "Testowa aktualizacja 6.0.2.\n- Sprawdzenie pobierania aktualizacji.\n- Brak zmian w działaniu programu.",
+  "wersja": "6.0.3",
+  "sha256": "09b79a86272f7698867b94efddb8abe63789643f17d391948432937584c273b6",
+  "rozmiar": 886266,
+  "opis": "Poprawka pobierania aktualizacji.\n- Nowa wersja jest widoczna od razu po publikacji.\n- Plik aktualizacji zawsze pasuje do opisu wersji.",
   "pilne": false
 }
