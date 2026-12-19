@@ -1,7 +1,7 @@
 {
-  "wersja": "6.0.3",
-  "sha256": "09b79a86272f7698867b94efddb8abe63789643f17d391948432937584c273b6",
-  "rozmiar": 886266,
-  "opis": "Poprawka pobierania aktualizacji.\n- Nowa wersja jest widoczna od razu po publikacji.\n- Plik aktualizacji zawsze pasuje do opisu wersji.",
+  "wersja": "6.1.0",
+  "sha256": "381c11ec6a4bab7681e31d97dbacc226617c0055afd23354123437c65afc95f7",
+  "rozmiar": 888955,
+  "opis": "Nowy wygląd programu.\n- Karty z ikonkami i delikatnym cieniem, dział jako kolorowa etykieta.\n- Odświeżone menu ze stanem połączenia Google, nowe okno powiadomień i pola okresu raportu.",
   "pilne": false
 }
