@@ -1,7 +1,7 @@
 {
-  "wersja": "6.1.0",
-  "sha256": "381c11ec6a4bab7681e31d97dbacc226617c0055afd23354123437c65afc95f7",
-  "rozmiar": 888955,
-  "opis": "Nowy wygląd programu.\n- Karty z ikonkami i delikatnym cieniem, dział jako kolorowa etykieta.\n- Odświeżone menu ze stanem połączenia Google, nowe okno powiadomień i pola okresu raportu.",
+  "wersja": "6.1.1",
+  "sha256": "48dbea2c8083f8e30d7ebb638f70e6632cba64f8ad44e789cb8eba9c6f973871",
+  "rozmiar": 889630,
+  "opis": "Płynniejsze działanie.\n- Przełączanie zakładek i sekcji ustawień bez migania.\n- Szybsze rysowanie okna i zmiana motywu.",
   "pilne": false
 }
