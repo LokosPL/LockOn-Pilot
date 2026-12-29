@@ -1,7 +1,7 @@
 {
-  "wersja": "6.2.0",
-  "sha256": "fa9a54004579770864a59a3cda8a222ff16eac7a13144b45120eff2664553c66",
-  "rozmiar": 376817,
-  "opis": "Rozliczenia Telefactory: import zestawień ODS, ceny zakupu, korekta dziennego utargu i osobne prowizje 10%.",
+  "wersja": "6.2.1",
+  "sha256": "fb8966995cad27db8846854709bac39dae489e4a39f3f7ca879d4225c38d870e",
+  "rozmiar": 377034,
+  "opis": "Hotfix Telefactory: wykrywanie Telefactor, Telefaktor, Telefactory i Telefaktory, również po wierszu sumy oraz przy formatowaniu ODS.",
   "pilne": false
 }
