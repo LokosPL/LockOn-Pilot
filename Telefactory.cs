@@ -18,12 +18,12 @@ namespace LockOn5 {
   internal sealed class TfReport {
     public string Employee, Source; public DateTime Day; public decimal Gross; public readonly List<TfSale> Sales = new List<TfSale>();
     // A non-matching payroll amount is never silently overwritten or deducted twice.
-    public TfChoice Choice; public decimal? ChoicePrevious; public bool Shared;
+    public decimal? ManualDeduction, ChoicePrevious; public bool Shared;
     public decimal Adjusted { get { var n=Gross-Sales.Sum(s=>s.Price); if(n<0) throw new InvalidDataException("Sprzedaż telefonów przekracza utarg: "+Source); return n; } }
   }
-  internal enum TfChoice { Unspecified, Deduct, AlreadyAdjusted }
   internal sealed class TfAdjustment {
-    public TfReport Report; public TfPerson Person; public int Row; public decimal Previous; public decimal? Corrected; public bool NeedsChoice;
+    public TfReport Report; public TfPerson Person; public int Row; public decimal Previous; public decimal? Corrected; public bool NeedsChoice; public string Note;
+    public decimal? Deduction { get { return Corrected.HasValue ? (decimal?)(Previous-Corrected.Value) : null; } }
     public decimal Phones { get { return Report.Sales.Sum(x=>x.Price); } }
   }
   internal sealed class TfPerson { public string Name; public int Who, Turnover, Bonus, Payout; }
@@ -152,15 +152,20 @@ namespace LockOn5 {
         if(!Regex.IsMatch(who,"^"+Regex.Escape(per.Name)+@"(?:\s|$)",RegexOptions.IgnoreCase))throw new InvalidDataException("Pracownik nie jest przypisany do dnia w wypłatach: "+r.Employee+" / "+r.Source);
         if(Formula(turn)!=""||Formula(bonus)=="")throw new InvalidDataException("Nieoczekiwany układ formuł premii.");
         if(prev<0||prev!=Round(prev))throw new InvalidDataException("Niepoprawny utarg w wypłatach: "+r.Source);
-        if(prev==0||prev==r.Adjusted)x.Corrected=prev;
-        else if(prev==r.Gross)x.Corrected=r.Adjusted;
-        else {
-          x.NeedsChoice=true;
-          if(r.ChoicePrevious==prev) {
-            if(r.Choice==TfChoice.AlreadyAdjusted)x.Corrected=prev;
-            else if(r.Choice==TfChoice.Deduct&&prev>=x.Phones)x.Corrected=prev-x.Phones;
-          }
+        // The payroll entry is the base: preserve other deductions (e.g. service).
+        // If the difference is smaller than the cheapest phone, it cannot represent
+        // removal of a complete listed phone, assuming no offsetting additions.
+        decimal delta=r.Gross-prev;
+        if(r.ManualDeduction.HasValue) {
+          decimal d=r.ManualDeduction.Value;
+          if(r.ChoicePrevious==prev&&d>=0&&d<=Math.Min(prev,x.Phones)&&d==Round(d)){x.Corrected=prev-d;x.Note="Wpisano ręcznie";}
         }
+        else if(prev==0){x.Corrected=0;x.Note="Bez utargu w wypłatach";}
+        else if(prev==r.Adjusted){x.Corrected=prev;x.Note="Już pomniejszony";}
+        else if(prev>=x.Phones&&delta>=0&&delta<r.Sales.Min(q=>q.Price)){
+          x.Corrected=prev-x.Phones;x.Note=delta==0?"Automatycznie":"Różnica w raporcie: "+delta.ToString("0.00",CultureInfo.GetCultureInfo("pl-PL"))+" zł";
+        }
+        if(!x.Corrected.HasValue){x.NeedsChoice=true;x.Note="Wpisz kwotę do odjęcia";}
       }
       return result;
     }
@@ -181,7 +186,7 @@ namespace LockOn5 {
       if(reports.All(r=>r.Sales.Count==0))throw new InvalidDataException("Brak telefonów Telefactory.");
       foreach(var x in Preview(p,reports).Where(q=>q.Report.Sales.Count>0)) {
         var r=x.Report;var per=x.Person;int i=x.Row;var turn=At(Cells(rr[i]),per.Turnover);var bonus=At(Cells(rr[i]),per.Bonus);decimal prev=x.Previous;
-        if(!x.Corrected.HasValue)throw new InvalidDataException("Wybierz sposób korekty utargu: "+r.Employee+" / "+r.Source);
+        if(!x.Corrected.HasValue)throw new InvalidDataException("Wpisz kwotę do odjęcia od utargu: "+r.Employee+" / "+r.Source);
         decimal corrected=x.Corrected.Value;
         decimal next=prev!=0&&(!threshold.HasValue||corrected>threshold.Value)?corrected:0m,newBonus=next*.03m;
         diffs[per.Name]+=next-prev;bonuses[per.Name]+=newBonus-Value(bonus);
@@ -198,4 +203,5 @@ namespace LockOn5 {
     }
   }
 }
+
 

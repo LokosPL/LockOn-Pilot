@@ -8,17 +8,16 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace LockOn5 {
-  // A persistent page of the main window, not a separate form.
+  // Persistent page, with phone costs and affected payroll days visible together.
   internal sealed class TelefactoryPage : UserControl {
     TfPayroll pay; readonly List<TfReport> reports=new List<TfReport>(); readonly List<TfSale> sales=new List<TfSale>();
     List<TfAdjustment> plans=new List<TfAdjustment>();
     readonly Label file=Ui.Lbl("Nie wybrano pliku wypłat.",9,false,true), status=Ui.Lbl("",9,false,true);
-    readonly Label reportCount=Ui.Lbl("0",18,true), phoneCount=Ui.Lbl("0",18,true), commission=Ui.Lbl("0,00 zł",18,true);
+    readonly Label reportCount=Ui.Lbl("0",18,true), phoneCount=Ui.Lbl("0",18,true), missingCount=Ui.Lbl("0",18,true), commission=Ui.Lbl("0,00 zł",18,true);
+    readonly Label correctionHint=Ui.Lbl("",9,false,true);
     readonly DataGridView grid=new DataGridView(), correction=new DataGridView(); readonly TextBox threshold=new TextBox();
-    readonly Button select,load,clear,save,phonesTab,correctionTab;
-    readonly Panel content=new Panel{Dock=DockStyle.Fill,BackColor=Color.Transparent}; readonly Label hint=Ui.Lbl("",9,false,true);
+    readonly Button select,load,clear,save;
     bool busy,dirty,rebuilding;
-    const string Choose="Wybierz…", Deduct="Odejmij od wypłat", Already="Już odjęto", Automatic="Automatycznie";
     static readonly CultureInfo Pl=CultureInfo.GetCultureInfo("pl-PL");
     static string Zl(decimal n){return n.ToString("N2",Pl)+" zł";}
     static string Money(decimal n){return n.ToString("N2",Pl);}
@@ -27,41 +26,45 @@ namespace LockOn5 {
     public bool Editing { get {return grid.IsCurrentCellInEditMode||correction.IsCurrentCellInEditMode;} }
     public TelefactoryPage(){
       Name="TelefactoryPage";AccessibleName="Rozliczenia Telefactory";Dock=DockStyle.Fill;Margin=new Padding(0);BackColor=Color.Transparent;
-      var root=Ui.Table("100%","76 70 42 100% 48 32"); Controls.Add(root);
+      var root=Ui.Table("100%","76 70 100% 48 32"); Controls.Add(root);
       var toolbar=Ui.Table("32% 38% 30%","40 24");
       select=Ui.Btn("Wybierz plik wypłat",Kind.Secondary,async()=>await ChoosePayroll(),"file");
       load=Ui.Btn("Dodaj zestawienia",Kind.Primary,async()=>await Import(),"folder");
       clear=Ui.Btn("Wyczyść import",Kind.Secondary,Clear);clear.Margin=new Padding(0);
       toolbar.At(select,0,0);toolbar.At(load,1,0);toolbar.At(clear,2,0);toolbar.At(file,0,1,3);
       var toolbarCard=Ui.CardOf(toolbar,6);toolbarCard.Margin=new Padding(0,0,0,Ui.S(6));root.At(toolbarCard,0,0);
-      var metrics=Ui.Table("32% 32% 36%","100%");
-      Metric(metrics,0,"Zestawienia / zmiany",reportCount);Metric(metrics,1,"Telefony Telefactory",phoneCount);Metric(metrics,2,"Prowizja 10%",commission);
+      var metrics=Ui.Table("25% 25% 25% 25%","100%");
+      Metric(metrics,0,"Wczytane zestawienia",reportCount);Metric(metrics,1,"Wykryte telefony",phoneCount);Metric(metrics,2,"Brak cen zakupu",missingCount);Metric(metrics,3,"Prowizja 10%",commission);
       root.At(metrics,0,1);
-      var tabs=Ui.Table("150 186 100%","100%");
-      phonesTab=Ui.Btn("Telefony",Kind.Seg,()=>ShowSection(false));
-      correctionTab=Ui.Btn("Korekta utargu",Kind.Seg,()=>ShowSection(true));
-      tabs.At(phonesTab,0,0);tabs.At(correctionTab,1,0);tabs.At(hint,2,0);root.At(tabs,0,2);
+      // The calculation section never hides or replaces the list of phones.
+      var body=Ui.Table("100%","28 60% 28 40%");
+      var title=Ui.Table("42% 58%","100%");
+      title.At(Ui.Lbl("Telefony Telefactory",12,true),0,0);
+      title.At(Ui.Lbl("Wpisz cenę zakupu w tabeli i naciśnij Enter.",9,false,true),1,0);body.At(title,0,0);
       SetGrid(grid,"Data",72,"Pracownik",80,"Telefon / IMEI",220,"Płatność",70,"Sprzedaż",83,"Zakup (zł)",86,"Zysk",80,"Prowizja",83);
-      grid.AccessibleName="Lista sprzedanych telefonów";grid.Columns[5].ReadOnly=false;
-      grid.Columns[5].ToolTipText="Wpisz cenę zakupu, np. 459,00. Enter zapisuje wartość.";
+      grid.AccessibleName="Lista sprzedanych telefonów";grid.Columns[5].ReadOnly=false;grid.Columns[5].ToolTipText="Wpisz cenę zakupu, np. 459,00. Enter zapisuje wartość.";
       grid.CellValidating+=ValidateCost;grid.CellEndEdit+=EndCost;
       grid.CellDoubleClick+=(s,e)=>{if(e.RowIndex>=0&&e.ColumnIndex>=0){grid.CurrentCell=grid.Rows[e.RowIndex].Cells[5];grid.BeginEdit(true);}};
-      SetGrid(correction,"Data",72,"Pracownik",80,"Z raportu",92,"Telefony",85,"W wypłatach",92,"Po korekcie*",94,"Sposób rozliczenia",168);
-      correction.AccessibleName="Korekty utargu pracowników";correction.Columns[6].ReadOnly=false;
-      correction.CurrentCellDirtyStateChanged+=(s,e)=>{if(correction.IsCurrentCellDirty)correction.CommitEdit(DataGridViewDataErrorContexts.Commit);};
-      correction.CellValueChanged+=ChangeChoice;
-      correction.DataError+=(s,e)=>{e.ThrowException=false;Tell("Wybierz sposób rozliczenia z listy.");};
-      content.Controls.Add(correction);content.Controls.Add(grid);var tableCard=Ui.CardOf(content,8);tableCard.Margin=new Padding(0,Ui.S(4),0,Ui.S(6));root.At(tableCard,0,3);
-      var bottom=Ui.Table("190 90 100% 220","100%");
-      bottom.At(Ui.Lbl("Próg utargu 3% (opcjonalny)",9,false,true),0,0);bottom.At(Ui.Box(threshold),1,0);
-      bottom.At(Ui.Lbl("* Próg stosowany przy zapisie.",8.5f,false,true),2,0);
-      save=Ui.Btn("Zapisz kopię wypłat",Kind.Primary,async()=>await Save(),"download");save.Margin=new Padding(0);bottom.At(save,3,0);root.At(bottom,0,4);root.At(status,0,5);
+      Ui.Themed(()=>{grid.Columns[5].DefaultCellStyle.BackColor=Ui.Field; grid.Columns[5].DefaultCellStyle.ForeColor=Ui.Ink;});
+      var phoneCard=Ui.CardOf(grid,6);phoneCard.Margin=new Padding(0,0,0,Ui.S(4));body.At(phoneCard,0,1);
+      var summaryTitle=Ui.Table("45% 55%","100%");
+      summaryTitle.At(Ui.Lbl("Korekta utargu – dni z telefonami",11,true),0,0);summaryTitle.At(correctionHint,1,0);body.At(summaryTitle,0,2);
+      SetGrid(correction,"Data",72,"Pracownik",84,"Utarg z wypłat",112,"Sprzedaż telefonów",112,"Odejmij (zł)",100,"Po korekcie*",112,"Status",150);
+      correction.AccessibleName="Korekty utargu pracowników";correction.Columns[4].ReadOnly=false;
+      correction.Columns[4].ToolTipText="Domyślnie pełna sprzedaż telefonów. Wpisz 0, jeśli kwoty telefonów są już odjęte, albo kwotę jeszcze nieodjętą.";
+      correction.CellValidating+=ValidateDeduction;correction.CellEndEdit+=EndDeduction;
+      Ui.Themed(()=>{correction.Columns[4].DefaultCellStyle.BackColor=Ui.Field;correction.Columns[4].DefaultCellStyle.ForeColor=Ui.Ink;});
+      var correctionCard=Ui.CardOf(correction,6);correctionCard.Margin=new Padding(0,0,0,Ui.S(4));body.At(correctionCard,0,3);root.At(body,0,2);
+      var bottom=Ui.Table("177 90 100% 220","100%");
+      bottom.At(Ui.Lbl("Próg premii 3% (opcjonalny)",9,false,true),0,0);bottom.At(Ui.Box(threshold),1,0);
+      bottom.At(Ui.Lbl("* Bez progu zachowuje dotychczasową kwalifikację.",8.5f,false,true),2,0);
+      save=Ui.Btn("Zapisz kopię wypłat",Kind.Primary,async()=>await Save(),"download");save.Margin=new Padding(0);bottom.At(save,3,0);root.At(bottom,0,3);root.At(status,0,4);
       threshold.TextChanged+=(s,e)=>{if(reports.Count>0)dirty=true;};
-      ShowSection(false);Tell("Wybierz oryginalny plik wypłat, a następnie zestawienia ODS.");RefreshAll();
+      Tell("Wybierz oryginalny plik wypłat, a następnie zestawienia ODS.");RefreshAll();
     }
     void Metric(TableLayoutPanel t,int col,string caption,Label amount){
       var x=Ui.Table("100%","22 100%");x.At(Ui.Lbl(caption,9,false,true),0,0);x.At(amount,0,1);
-      var card=Ui.CardOf(x,8);card.Margin=new Padding(0,0,col==2?0:Ui.S(8),Ui.S(6));t.At(card,col,0);
+      var card=Ui.CardOf(x,8);card.Margin=new Padding(0,0,col==3?0:Ui.S(8),Ui.S(6));t.At(card,col,0);
     }
     static void SetGrid(DataGridView g,params object[] cols){
       g.AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.Fill;g.MultiSelect=false;g.ScrollBars=ScrollBars.Both;g.ReadOnly=false;g.EditMode=DataGridViewEditMode.EditOnEnter;
@@ -69,19 +72,12 @@ namespace LockOn5 {
       for(int i=0;i<cols.Length;i+=2)g.Columns.Add(new DataGridViewTextBoxColumn{Name="c"+i/2,HeaderText=(string)cols[i],FillWeight=(int)cols[i+1],MinimumWidth=Ui.S(i==4?70:55),ReadOnly=true,SortMode=DataGridViewColumnSortMode.NotSortable});
     }
     void Tell(string text){status.Text=text;status.AccessibleDescription=text;}
-    void ShowSection(bool corrections){
-      if(!grid.EndEdit()||!correction.EndEdit())return;
-      phonesTab.Tag=!corrections;correctionTab.Tag=corrections;phonesTab.Invalidate();correctionTab.Invalidate();
-      grid.Visible=!corrections;correction.Visible=corrections;if(corrections)correction.BringToFront();else grid.BringToFront();
-      hint.Text=corrections?"Potwierdź niejednoznaczne kwoty.":"Uzupełnij kolumnę „Zakup (zł)” bezpośrednio w tabeli.";
-    }
     void Busy(bool b){busy=b;UseWaitCursor=b;RefreshButtons();}
     void RefreshButtons(){
-      int missing=plans.Count(x=>!x.Corrected.HasValue);
       select.Enabled=!busy;load.Enabled=!busy&&pay!=null;clear.Enabled=!busy&&reports.Count>0;
-      save.Enabled=!busy&&pay!=null&&sales.Count>0&&sales.All(s=>s.Cost.HasValue)&&missing==0;
+      // Let the save action commit the last edit and guide the user to missing fields.
+      save.Enabled=!busy&&pay!=null&&sales.Count>0;
       threshold.Enabled=!busy;grid.Enabled=!busy;correction.Enabled=!busy;
-      correctionTab.Text=missing>0?"Korekta utargu ("+missing+")":"Korekta utargu";
     }
     bool ConfirmClear(){return !dirty||MessageBox.Show(this,"Usunąć wczytane zestawienia i wprowadzone zmiany?", "Rozliczenia Telefactory",MessageBoxButtons.YesNo,MessageBoxIcon.Question)==DialogResult.Yes;}
     void Clear(){if(busy||!ConfirmClear())return;grid.CancelEdit();correction.CancelEdit();reports.Clear();sales.Clear();plans.Clear();dirty=false;RefreshAll();Tell("Import wyczyszczony.");}
@@ -96,18 +92,17 @@ namespace LockOn5 {
     async Task Import(){
       if(pay==null||busy||!grid.EndEdit()||!correction.EndEdit())return;
       using(var d=new OpenFileDialog{Title="Wybierz zestawienia dzienne",Multiselect=true,Filter="OpenDocument Spreadsheet (*.ods)|*.ods"}){
-        if(d.ShowDialog(this)!=DialogResult.OK)return;Busy(true);var errors=new List<string>();int added=0,files=0,shared=0;
+        if(d.ShowDialog(this)!=DialogResult.OK)return;Busy(true);var errors=new List<string>();
         try{
           foreach(var path in d.FileNames){
             try{
               var batch=await Task.Run(()=>TfCalc.ScanAll(path,pay.People));
               var preview=await Task.Run(()=>TfCalc.Preview(pay,reports.Concat(batch).ToList()));
-              reports.AddRange(batch);foreach(var r in batch)sales.AddRange(r.Sales);plans=preview;added+=batch.Sum(r=>r.Sales.Count);files++;if(batch.Count>1)shared++;dirty=true;
+              reports.AddRange(batch);foreach(var r in batch)sales.AddRange(r.Sales);plans=preview;dirty=true;
             }catch(Exception e){errors.Add(Path.GetFileName(path)+": "+e.Message);}
           }
-          RefreshAll();int missing=plans.Count(x=>!x.Corrected.HasValue);
-          if(missing>0)ShowSection(true);
-          Tell("Dodano plików: "+files+", wspólnych zmian: "+shared+", telefonów: "+added+". "+(missing>0?"Potwierdź "+missing+" korekt utargu.":"Uzupełnij ceny zakupu.")+(errors.Count>0?" Pominięto: "+errors.Count+".":""));
+          RefreshAll();int files=reports.Select(r=>r.Source).Distinct(StringComparer.OrdinalIgnoreCase).Count(),shared=reports.Where(r=>r.Shared).Select(r=>r.Source).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+          Tell("Łącznie: "+files+" zestawień, "+shared+" wspólnych zmian, "+sales.Count+" telefonów. "+(sales.Count>0?"Uzupełnij ceny zakupu.":"Brak oznaczonych telefonów.")+(errors.Count>0?" Pominięto plików: "+errors.Count+".":""));
           if(errors.Count>0)MessageBox.Show(this,string.Join("\n",errors),"Pominięte pliki",MessageBoxButtons.OK,MessageBoxIcon.Warning);
         }finally{Busy(false);}
       }
@@ -115,24 +110,25 @@ namespace LockOn5 {
     void RefreshAll(){
       rebuilding=true;
       try{
-        grid.Rows.Clear();foreach(var s in sales){int i=grid.Rows.Add(s.Day.ToString("dd.MM.yyyy"),s.Employee,s.Phone,s.Payment,Zl(s.Price),s.Cost.HasValue?Money(s.Cost.Value):"",s.Cost.HasValue?Zl(s.Price-s.Cost.Value):"—",s.Cost.HasValue?Zl(s.Commission):"—");grid.Rows[i].Tag=s;grid.Rows[i].Cells[2].ToolTipText=s.Phone;}
+        grid.Rows.Clear();foreach(var s in sales.OrderBy(q=>q.Day).ThenBy(q=>q.Employee)){int i=grid.Rows.Add(s.Day.ToString("dd.MM.yyyy"),s.Employee,s.Phone,s.Payment,Zl(s.Price),s.Cost.HasValue?Money(s.Cost.Value):"",s.Cost.HasValue?Zl(s.Price-s.Cost.Value):"—",s.Cost.HasValue?Zl(s.Commission):"—");grid.Rows[i].Tag=s;grid.Rows[i].Cells[2].ToolTipText=s.Phone;}
         correction.Rows.Clear();
-        foreach(var x in plans.OrderBy(x=>x.Report.Day).ThenBy(x=>x.Report.Employee)){
-          var r=x.Report;int i=correction.Rows.Add(r.Day.ToString("dd.MM.yyyy"),r.Employee,Zl(r.Gross),Zl(x.Phones),Zl(x.Previous),x.Corrected.HasValue?Zl(x.Corrected.Value):"—",r.Sales.Count==0?"Brak telefonów":Automatic);
-          var row=correction.Rows[i];row.Tag=x;row.Cells[6].ReadOnly=!x.NeedsChoice;row.Cells[1].ToolTipText=r.Shared?"Wspólna zmiana – osobna sekcja pracownika":"Zmiana pojedyncza";
-          if(x.NeedsChoice){
-            var cell=new DataGridViewComboBoxCell{FlatStyle=FlatStyle.Flat,ReadOnly=false,DisplayStyle=DataGridViewComboBoxDisplayStyle.DropDownButton};
-            cell.Items.Add(Choose);if(x.Previous>=x.Phones)cell.Items.Add(Deduct);cell.Items.Add(Already);row.Cells[6]=cell;
-            cell.Value=x.Corrected.HasValue?(r.Choice==TfChoice.Deduct?Deduct:Already):Choose;
-            cell.ToolTipText="Wypłaty różnią się od pełnego utargu. Wybierz, czy ceny telefonów zostały już odjęte.";
-          }
+        foreach(var x in plans.Where(q=>q.Report.Sales.Count>0).OrderBy(x=>x.Report.Day).ThenBy(x=>x.Report.Employee)){
+          var r=x.Report;int i=correction.Rows.Add(r.Day.ToString("dd.MM.yyyy"),r.Employee,Zl(x.Previous),Zl(x.Phones),x.Deduction.HasValue?Money(x.Deduction.Value):"",x.Corrected.HasValue?Zl(x.Corrected.Value):"—",x.Note);
+          var row=correction.Rows[i];row.Tag=x;row.Cells[4].ReadOnly=x.Previous==0;
+          row.Cells[1].ToolTipText=r.Shared?"Wspólna zmiana – osobna sekcja pracownika":"Zmiana pojedyncza";
+          row.Cells[2].ToolTipText="Pełny utarg z raportu: "+Zl(r.Gross);
+          row.Cells[4].ToolTipText="Kwota do odjęcia od wypłat (0–"+Zl(Math.Min(x.Previous,x.Phones))+"). Zmień tylko jeśli część telefonu już odjęto.";
+          row.Cells[6].ToolTipText=x.Note+" | Utarg z raportu: "+Zl(r.Gross);
         }
       }finally{rebuilding=false;}RefreshMetrics();
     }
     void RefreshMetrics(){
-      reportCount.Text=reports.Select(r=>r.Source).Distinct(StringComparer.OrdinalIgnoreCase).Count()+" / "+reports.Count;
-      phoneCount.Text=sales.Count+"  ·  brak cen: "+sales.Count(s=>!s.Cost.HasValue);
-      commission.Text=Zl(sales.Where(s=>s.Cost.HasValue).Sum(s=>s.Commission));RefreshButtons();
+      reportCount.Text=reports.Select(r=>r.Source).Distinct(StringComparer.OrdinalIgnoreCase).Count().ToString();
+      phoneCount.Text=sales.Count.ToString();missingCount.Text=sales.Count(s=>!s.Cost.HasValue).ToString();
+      commission.Text=Zl(sales.Where(s=>s.Cost.HasValue).Sum(s=>s.Commission));
+      int missing=plans.Count(x=>!x.Corrected.HasValue);
+      correctionHint.Text=missing>0?"Uzupełnij "+missing+" niejednoznacznych kwot do odjęcia.":"Odjęcie od utargu w wypłatach. Zmień tylko w razie potrzeby.";
+      RefreshButtons();
     }
     void ValidateCost(object sender,DataGridViewCellValidatingEventArgs e){
       if(rebuilding||e.RowIndex<0||e.ColumnIndex!=5)return;
@@ -145,18 +141,32 @@ namespace LockOn5 {
       if(rebuilding||e.RowIndex<0||e.ColumnIndex!=5)return;var row=grid.Rows[e.RowIndex];var s=row.Tag as TfSale;if(s==null)return;
       row.Cells[5].Value=s.Cost.HasValue?Money(s.Cost.Value):"";row.Cells[6].Value=s.Cost.HasValue?Zl(s.Price-s.Cost.Value):"—";row.Cells[7].Value=s.Cost.HasValue?Zl(s.Commission):"—";row.ErrorText="";RefreshMetrics();
     }
-    void ChangeChoice(object sender,DataGridViewCellEventArgs e){
-      if(rebuilding||e.RowIndex<0||e.ColumnIndex!=6)return;
-      var row=correction.Rows[e.RowIndex];var old=row.Tag as TfAdjustment;if(old==null||!old.NeedsChoice)return;
-      string value=Convert.ToString(row.Cells[6].Value);
-      old.Report.Choice=value==Deduct?TfChoice.Deduct:value==Already?TfChoice.AlreadyAdjusted:TfChoice.Unspecified;
-      old.Report.ChoicePrevious=old.Previous;dirty=true;
-      try{plans=TfCalc.Preview(pay,reports);var x=plans.Single(q=>q.Report==old.Report);row.Tag=x;row.Cells[5].Value=x.Corrected.HasValue?Zl(x.Corrected.Value):"—";RefreshMetrics();
-        Tell(x.Corrected.HasValue?"Zatwierdzono korektę: "+x.Report.Employee+" / "+x.Report.Day.ToString("dd.MM.yyyy")+".":"Wybierz sposób korekty.");}
-      catch(Exception ex){Tell(ex.Message);}
+    void ValidateDeduction(object sender,DataGridViewCellValidatingEventArgs e){
+      if(rebuilding||e.RowIndex<0||e.ColumnIndex!=4)return;
+      var row=correction.Rows[e.RowIndex];var x=row.Tag as TfAdjustment;if(x==null||x.Previous==0)return;
+      try{
+        var v=Convert.ToString(e.FormattedValue).Trim();decimal? d=v==""?(decimal?)null:TfCalc.Money(v);
+        if(d.HasValue&&d.Value>Math.Min(x.Previous,x.Phones))throw new InvalidDataException("Kwota do odjęcia nie może przekraczać utargu ani sumy cen telefonów.");
+        if(d!=x.Deduction){x.Report.ManualDeduction=d;x.Report.ChoicePrevious=x.Previous;dirty=true;}
+        row.ErrorText="";
+      }catch(Exception ex){row.ErrorText=ex.Message;Tell(ex.Message);e.Cancel=true;}
+    }
+    void EndDeduction(object sender,DataGridViewCellEventArgs e){
+      if(rebuilding||e.RowIndex<0||e.ColumnIndex!=4)return;
+      var row=correction.Rows[e.RowIndex];var old=row.Tag as TfAdjustment;if(old==null)return;
+      try{
+        plans=TfCalc.Preview(pay,reports);var x=plans.Single(q=>q.Report==old.Report);row.Tag=x;
+        row.Cells[4].Value=x.Deduction.HasValue?Money(x.Deduction.Value):"";
+        row.Cells[5].Value=x.Corrected.HasValue?Zl(x.Corrected.Value):"—";row.Cells[6].Value=x.Note;row.ErrorText="";RefreshMetrics();
+      }catch(Exception ex){Tell(ex.Message);}
+    }
+    bool FocusMissing(){
+      foreach(DataGridViewRow row in grid.Rows){var s=row.Tag as TfSale;if(s!=null&&!s.Cost.HasValue){Tell("Uzupełnij cenę zakupu dla "+s.Phone+".");grid.CurrentCell=row.Cells[5];grid.Focus();grid.BeginEdit(true);return true;}}
+      foreach(DataGridViewRow row in correction.Rows){var x=row.Tag as TfAdjustment;if(x!=null&&!x.Corrected.HasValue){Tell("Wpisz kwotę do odjęcia: "+x.Report.Employee+" / "+x.Report.Day.ToString("dd.MM.yyyy")+". 0 oznacza już pomniejszony utarg.");correction.CurrentCell=row.Cells[4];correction.Focus();correction.BeginEdit(true);return true;}}
+      return false;
     }
     async Task Save(){
-      if(busy||pay==null||sales.Count==0||!grid.EndEdit()||!correction.EndEdit()||sales.Any(s=>!s.Cost.HasValue)||plans.Any(x=>!x.Corrected.HasValue))return;
+      if(busy||pay==null||sales.Count==0||!grid.EndEdit()||!correction.EndEdit()||FocusMissing())return;
       decimal? limit=null;try{if(threshold.Text.Trim()!="")limit=TfCalc.Money(threshold.Text);}catch(Exception e){Tell(e.Message);return;}
       if(!limit.HasValue&&MessageBox.Show(this,"Nie podano progu. Program zachowa kwalifikację wynikającą z dotychczas wpisanych utargów. Sprawdź, czy po korekcie nadal przekraczają próg. Kontynuować?","Rozliczenia Telefactory",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
       using(var d=new SaveFileDialog{Title="Zapisz nową kopię wypłat",Filter="OpenDocument Spreadsheet (*.ods)|*.ods",DefaultExt="ods",AddExtension=true,FileName=Path.GetFileNameWithoutExtension(pay.Path)+" - Telefactory.ods"}){

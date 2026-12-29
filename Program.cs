@@ -1,6 +1,6 @@
 using System; using System.IO; using System.Net; using System.Reflection; using System.Runtime.CompilerServices; using System.Threading; using System.Windows.Forms;
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.7.2")]
-[assembly: AssemblyTitle("LockOn Pilot")] [assembly: AssemblyProduct("LockOn Pilot")] [assembly: AssemblyVersion("6.2.2.0")] [assembly: AssemblyFileVersion("6.2.2.0")]
+[assembly: AssemblyTitle("LockOn Pilot")] [assembly: AssemblyProduct("LockOn Pilot")] [assembly: AssemblyVersion("6.2.3.0")] [assembly: AssemblyFileVersion("6.2.3.0")]
 namespace LockOn5 {
   static class Program {
     public const string EngineHash = "0bbdce7e111bf3dcb637b6e9bc785c49f5d3fbe57757d59b5b59d0f7821fdd4e";
@@ -31,4 +31,5 @@ namespace LockOn5 {
     }
   }
 }
+
 

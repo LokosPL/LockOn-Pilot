@@ -19,7 +19,8 @@ jobs:
       - name: Test silnika rozliczeń
         run: |
           mcs -langversion:7 -sdk:4.7.2 -r:System.Xml.Linq -r:System.IO.Compression -r:System.IO.Compression.FileSystem -out:/tmp/telefactory-tests.exe Telefactory.cs tests/TelefactoryTests.cs
-          mono /tmp/telefactory-tests.exe
+          mono /tmp/telefactory-tests.exe ui-fixtures
+          mcs -langversion:7 -sdk:4.7.2 -r:System.Windows.Forms -r:System.Drawing -out:TelefactoryUiTests.exe tests/TelefactoryUiTests.cs
       - name: Budowa pakietu aktualizacyjnego bez silnika OAuth
         run: |
           python3 scripts/legacy-engine.py
@@ -30,10 +31,12 @@ jobs:
           python3 scripts/verify-update.py
       - uses: actions/upload-artifact@v4
         with:
-          name: LockOn-update-6.2.2
+          name: LockOn-update-6.2.3
           path: |
             LockOn-Pilot-Setup.exe
             wersja.json
+            TelefactoryUiTests.exe
+            ui-fixtures/
           if-no-files-found: error
   windows-smoke:
     runs-on: windows-latest
@@ -42,9 +45,9 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: LockOn-update-6.2.2
+          name: LockOn-update-6.2.3
           path: new-update
-      - name: Sprawdź aktualizację istniejącej instalacji 6.2.1
+      - name: Sprawdź aktualizację istniejącej instalacji 6.2.2
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -57,12 +60,12 @@ jobs:
           $engine = Join-Path $appDir 'GSM_VAPE.exe'
           $oldHash = (Get-FileHash $engine -Algorithm SHA256).Hash
           if ($oldHash -ne '0bbdce7e111bf3dcb637b6e9bc785c49f5d3fbe57757d59b5b59d0f7821fdd4e') { throw 'Unexpected engine' }
-          $previous = Join-Path $env:RUNNER_TEMP 'previous-6.2.1.exe'
-          Invoke-WebRequest 'https://raw.githubusercontent.com/LokosPL/LockOn-Pilot/eee3dae59b956c670fd677a73b02b6e916b44653/LockOn-Pilot-Setup.exe' -OutFile $previous
-          if ((Get-FileHash $previous -Algorithm SHA256).Hash -ne 'fb8966995cad27db8846854709bac39dae489e4a39f3f7ca879d4225c38d870e') { throw 'Incorrect previous installer' }
+          $previous = Join-Path $env:RUNNER_TEMP 'previous-6.2.2.exe'
+          Invoke-WebRequest 'https://raw.githubusercontent.com/LokosPL/LockOn-Pilot/27051d2fe6ad02bf190e573df6db6b0f74810071/LockOn-Pilot-Setup.exe' -OutFile $previous
+          if ((Get-FileHash $previous -Algorithm SHA256).Hash -ne 'd5e787e982d68fe4a4220387a01b69bf7b208af1afd108e15fda0768af7dac4d') { throw 'Incorrect previous installer' }
           $prior = Start-Process $previous -ArgumentList '/S' -PassThru
           if (!$prior.WaitForExit(90000) -or $prior.ExitCode -ne 0) { throw 'Previous update failed' }
-          if ((Get-Item (Join-Path $appDir 'LockOn Pilot.exe')).VersionInfo.FileVersion -notmatch '^6\.2\.1') { throw 'Incorrect previous installed version' }
+          if ((Get-Item (Join-Path $appDir 'LockOn Pilot.exe')).VersionInfo.FileVersion -notmatch '^6\.2\.2') { throw 'Incorrect previous installed version' }
           $metadata = Get-Content new-update/wersja.json -Raw | ConvertFrom-Json
           $newPath = (Resolve-Path new-update/LockOn-Pilot-Setup.exe).Path
           if ((Get-FileHash $newPath -Algorithm SHA256).Hash -ne $metadata.sha256) { throw 'Incorrect update SHA' }
@@ -71,7 +74,7 @@ jobs:
           Write-Host ('Update installer exit code: ' + $new.ExitCode)
           if ($new.ExitCode -ne 0) { throw ('Update installation failed with code ' + $new.ExitCode) }
           if ((Get-FileHash $engine -Algorithm SHA256).Hash -ne $oldHash) { throw 'Engine was modified' }
-          if ((Get-Item (Join-Path $appDir 'LockOn Pilot.exe')).VersionInfo.FileVersion -notmatch '^6\.2\.2') { throw 'Incorrect installed version' }
+          if ((Get-Item (Join-Path $appDir 'LockOn Pilot.exe')).VersionInfo.FileVersion -notmatch '^6\.2\.3') { throw 'Incorrect installed version' }
           $until = (Get-Date).AddSeconds(60)
           do { Start-Sleep -Seconds 2; $proc = Get-Process -Name 'LockOn Pilot' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -match 'LockOn Pilot.*Arkusze GSM' } } until ($proc -or (Get-Date) -ge $until)
           if (!$proc) { Get-Process -Name 'LockOn Pilot' -ErrorAction SilentlyContinue | Select-Object Id,MainWindowTitle | Format-List; throw 'New main window not confirmed; do not publish' }
@@ -82,7 +85,11 @@ jobs:
           do { Start-Sleep -Seconds 2; $proc = Get-Process -Name 'LockOn Pilot' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -match 'LockOn Pilot.*Rozliczenia Telefactory' } } until ($proc -or (Get-Date) -ge $until)
           if (!$proc) { Get-Process -Name 'LockOn Pilot' -ErrorAction SilentlyContinue | Select-Object Id,MainWindowTitle | Format-List; throw 'Embedded Telefactory page not confirmed' }
           Get-Process -Name 'LockOn Pilot' -ErrorAction SilentlyContinue | Stop-Process -Force
-          Write-Host 'Update 6.2.1 to 6.2.2 and embedded Telefactory page verified; original engine unchanged.' 
+          $uiTest = (Resolve-Path new-update/TelefactoryUiTests.exe).Path
+          $fixtures = (Resolve-Path new-update/ui-fixtures).Path
+          & $uiTest $appDir $fixtures
+          if ($LASTEXITCODE -ne 0) { throw 'Telefactory UI editing test failed' }
+          Write-Host 'Update 6.2.2 to 6.2.3 and embedded Telefactory page verified; original engine unchanged.' 
   publish:
     runs-on: ubuntu-latest
     needs: [build, windows-smoke]
@@ -97,7 +104,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/download-artifact@v4
         with:
-          name: LockOn-update-6.2.2
+          name: LockOn-update-6.2.3
           path: candidate
       - name: Opublikuj sprawdzoną aktualizację
         shell: bash
@@ -118,6 +125,7 @@ jobs:
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add -- LockOn-Pilot-Setup.exe wersja.json
           if git diff --cached --quiet; then exit 0; fi
-          git commit -m 'Wersja 6.2.2 – wspólne zmiany i zakładka Telefactory'
+          git commit -m 'Wersja 6.2.3 – prosty widok i automatyczna korekta od wypłat'
           git push origin HEAD:aktualizacje
+
 
