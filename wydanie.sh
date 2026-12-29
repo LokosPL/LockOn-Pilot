@@ -3,4 +3,4 @@ set -e; cd "$(dirname "$0")"; V=$(grep -oP 'AssemblyVersion\("\K\d+\.\d+\.\d+' P
 x86_64-w64-mingw32-windres --preprocessor=gcc --preprocessor-arg=-E --preprocessor-arg=-xc --preprocessor-arg=-DRC_INVOKED -O res app.rc app.res
 mcs -sdk:4.7.2 -langversion:7 -target:winexe -platform:anycpu32bitpreferred -optimize+ -win32res:app.res -resource:logo256.png,LockOn5.logo256.png -resource:app.ico,LockOn5.app.ico -r:GSM_VAPE.exe -r:System.Windows.Forms -r:System.Drawing -r:System.Xml.Linq -r:System.Web.Extensions -r:System.IO.Compression -r:System.IO.Compression.FileSystem -r:System.Net.Http -r:System.Core -out:"LockOn Pilot.exe" *.cs
 if [ "${1:-}" = "--app-only" ]; then echo "Gotowe: LockOn Pilot.exe $V"; exit 0; fi
-makensis -V2 -INPUTCHARSET UTF8 -DVER=$V setup.nsi; echo "Gotowe: LockOn-Pilot-Setup.exe $V"
+if [ "${1:-}" = "--update-only" ]; then makensis -V2 -INPUTCHARSET UTF8 -DVER=$V -DUPDATE_ONLY setup.nsi; else makensis -V2 -INPUTCHARSET UTF8 -DVER=$V setup.nsi; fi; echo "Gotowe: LockOn-Pilot-Setup.exe $V"

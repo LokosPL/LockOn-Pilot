@@ -1,19 +1,69 @@
-name: Testy LockOn Pilot
+name: Budowa i testy LockOn Pilot
 on:
   push:
-    branches: [main, 'feature/telefactory-rozliczenia']
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: lockon-pilot-build
+  cancel-in-progress: false
 jobs:
-  tests:
+  build:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: Zainstaluj Mono
-        run: sudo apt-get update && sudo apt-get install -y mono-devel
-      - name: Test silnika rozliczeń (bez dostępu do danych OAuth)
+      - name: Zainstaluj narzędzia budowania
+        run: sudo apt-get update && sudo apt-get install -y mono-devel binutils-mingw-w64-x86-64 gcc nsis
+      - name: Test silnika rozliczeń
         run: |
           mcs -langversion:7 -sdk:4.7.2 -r:System.Xml.Linq -r:System.IO.Compression -r:System.IO.Compression.FileSystem -out:/tmp/telefactory-tests.exe Telefactory.cs tests/TelefactoryTests.cs
           mono /tmp/telefactory-tests.exe
+      - name: Budowa pakietu aktualizacyjnego bez silnika OAuth
+        run: |
+          python3 scripts/legacy-engine.py
+          trap 'rm -f GSM_VAPE.exe' EXIT
+          bash wydanie.sh --update-only
+          python3 scripts/verify-update.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LockOn-update-6.2.0
+          path: |
+            LockOn-Pilot-Setup.exe
+            wersja.json
+          if-no-files-found: error
+  windows-smoke:
+    runs-on: windows-latest
+    needs: build
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: LockOn-update-6.2.0
+          path: new-update
+      - name: Sprawdź aktualizację istniejącej instalacji 6.1.1
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = Join-Path $env:RUNNER_TEMP 'base-6.1.1.exe'
+          Invoke-WebRequest 'https://raw.githubusercontent.com/LokosPL/LockOn-Pilot/24525d36738bb1e654adf735ae564cbd3e06c15a/LockOn-Pilot-Setup.exe' -OutFile $base
+          if ((Get-FileHash $base -Algorithm SHA256).Hash -ne '48dbea2c8083f8e30d7ebb638f70e6632cba64f8ad44e789cb8eba9c6f973871') { throw 'Incorrect base installer' }
+          $old = Start-Process $base -ArgumentList '/S' -PassThru
+          if (!$old.WaitForExit(60000) -or $old.ExitCode -ne 0) { throw 'Base installation failed' }
+          $appDir = Join-Path $env:LOCALAPPDATA 'Programs\LockOn Pilot'
+          $engine = Join-Path $appDir 'GSM_VAPE.exe'
+          $oldHash = (Get-FileHash $engine -Algorithm SHA256).Hash
+          if ($oldHash -ne '0bbdce7e111bf3dcb637b6e9bc785c49f5d3fbe57757d59b5b59d0f7821fdd4e') { throw 'Unexpected engine' }
+          $metadata = Get-Content new-update/wersja.json -Raw | ConvertFrom-Json
+          $newPath = (Resolve-Path new-update/LockOn-Pilot-Setup.exe).Path
+          if ((Get-FileHash $newPath -Algorithm SHA256).Hash -ne $metadata.sha256) { throw 'Incorrect update SHA' }
+          $new = Start-Process $newPath -ArgumentList '/S','/UPDATE','/SHOW' -PassThru
+          if (!$new.WaitForExit(90000) -or $new.ExitCode -ne 0) { throw 'Update installation failed' }
+          if ((Get-FileHash $engine -Algorithm SHA256).Hash -ne $oldHash) { throw 'Engine was modified' }
+          if ((Get-Item (Join-Path $appDir 'LockOn Pilot.exe')).VersionInfo.FileVersion -notmatch '^6\.2\.0') { throw 'Incorrect installed version' }
+          $until = (Get-Date).AddSeconds(30)
+          do { Start-Sleep -Seconds 2; $proc = Get-Process -Name 'LockOn Pilot' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -match 'LockOn Pilot.*Arkusze GSM' } } until ($proc -or (Get-Date) -ge $until)
+          if (!$proc) { throw 'New main window not confirmed; do not publish' }
+          Get-Process -Name 'LockOn Pilot' -ErrorAction SilentlyContinue | Stop-Process -Force
+          Write-Host 'Update 6.1.1 to 6.2.0 verified; original engine unchanged.'
