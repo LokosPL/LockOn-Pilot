@@ -39,6 +39,7 @@ class TelefactoryUiTests {
         Assert(Amount(correction.Rows[0].Cells[2].Value)==4167m&&Amount(correction.Rows[0].Cells[4].Value)==948m&&Amount(correction.Rows[0].Cells[5].Value)==3219m,"Correct default deduction in the UI");
         Assert(((Label)Get(page,"reportCount")).Text=="2"&&((Label)Get(page,"phoneCount")).Text=="2"&&((Label)Get(page,"missingCount")).Text=="2","Separate clear counters");
         Edit(grid,0,5,"409");Edit(grid,1,5,"399");
+        Console.WriteLine("Costs after edit: "+grid.Rows[0].Cells[5].Value+"; "+grid.Rows[1].Cells[5].Value+"; missing="+((Label)Get(page,"missingCount")).Text+"; commission="+((Label)Get(page,"commission")).Text);
         Assert(((Label)Get(page,"missingCount")).Text=="0"&&Amount(((Label)Get(page,"commission")).Text)==14m,"Direct cost editing updates commission");
         Edit(correction,0,4,"449");
         Assert(Amount(correction.Rows[0].Cells[5].Value)==3718m,"Partial deduction edit updates preview");

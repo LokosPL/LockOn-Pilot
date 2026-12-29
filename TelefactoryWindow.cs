@@ -130,39 +130,48 @@ namespace LockOn5 {
       correctionHint.Text=missing>0?"Uzupełnij "+missing+" niejednoznacznych kwot do odjęcia.":"Odjęcie od utargu w wypłatach. Zmień tylko w razie potrzeby.";
       RefreshButtons();
     }
+    static decimal? ReadCost(TfSale s,object value){
+      var v=Convert.ToString(value).Trim();if(v=="")return null;
+      var n=TfCalc.Money(v);if(n>s.Price)throw new InvalidDataException("Cena zakupu przekracza cenę sprzedaży.");return n;
+    }
+    static decimal? ReadDeduction(TfAdjustment x,object value){
+      var v=Convert.ToString(value).Trim();if(v=="")return null;
+      var d=TfCalc.Money(v);if(d>Math.Min(x.Previous,x.Phones))throw new InvalidDataException("Kwota do odjęcia nie może przekraczać utargu ani sumy cen telefonów.");return d;
+    }
     void ValidateCost(object sender,DataGridViewCellValidatingEventArgs e){
       if(rebuilding||e.RowIndex<0||e.ColumnIndex!=5)return;
       var row=grid.Rows[e.RowIndex];var s=row.Tag as TfSale;if(s==null)return;
-      var value=Convert.ToString(e.FormattedValue).Trim();decimal? n=null;
-      try{if(value!=""){n=TfCalc.Money(value);if(n.Value>s.Price)throw new InvalidDataException("Cena zakupu przekracza cenę sprzedaży.");}if(n!=s.Cost){s.Cost=n;dirty=true;}row.ErrorText="";}
+      try{ReadCost(s,e.FormattedValue);row.ErrorText="";}
       catch(Exception x){row.ErrorText=x.Message;Tell(x.Message);e.Cancel=true;}
     }
     void EndCost(object sender,DataGridViewCellEventArgs e){
       if(rebuilding||e.RowIndex<0||e.ColumnIndex!=5)return;var row=grid.Rows[e.RowIndex];var s=row.Tag as TfSale;if(s==null)return;
-      row.Cells[5].Value=s.Cost.HasValue?Money(s.Cost.Value):"";row.Cells[6].Value=s.Cost.HasValue?Zl(s.Price-s.Cost.Value):"—";row.Cells[7].Value=s.Cost.HasValue?Zl(s.Commission):"—";row.ErrorText="";RefreshMetrics();
+      // EndEdit can commit a value without raising CellValidating (e.g. save button).
+      // Always read the committed cell here, instead of overwriting it with stale model data.
+      try{var n=ReadCost(s,row.Cells[5].Value);if(n!=s.Cost){s.Cost=n;dirty=true;}row.ErrorText="";}
+      catch(Exception ex){row.ErrorText=ex.Message;Tell(ex.Message);}
+      row.Cells[5].Value=s.Cost.HasValue?Money(s.Cost.Value):"";row.Cells[6].Value=s.Cost.HasValue?Zl(s.Price-s.Cost.Value):"—";row.Cells[7].Value=s.Cost.HasValue?Zl(s.Commission):"—";RefreshMetrics();
     }
     void ValidateDeduction(object sender,DataGridViewCellValidatingEventArgs e){
       if(rebuilding||e.RowIndex<0||e.ColumnIndex!=4)return;
       var row=correction.Rows[e.RowIndex];var x=row.Tag as TfAdjustment;if(x==null||x.Previous==0)return;
-      try{
-        var v=Convert.ToString(e.FormattedValue).Trim();decimal? d=v==""?(decimal?)null:TfCalc.Money(v);
-        if(d.HasValue&&d.Value>Math.Min(x.Previous,x.Phones))throw new InvalidDataException("Kwota do odjęcia nie może przekraczać utargu ani sumy cen telefonów.");
-        if(d!=x.Deduction){x.Report.ManualDeduction=d;x.Report.ChoicePrevious=x.Previous;dirty=true;}
-        row.ErrorText="";
-      }catch(Exception ex){row.ErrorText=ex.Message;Tell(ex.Message);e.Cancel=true;}
+      try{ReadDeduction(x,e.FormattedValue);row.ErrorText="";}
+      catch(Exception ex){row.ErrorText=ex.Message;Tell(ex.Message);e.Cancel=true;}
     }
     void EndDeduction(object sender,DataGridViewCellEventArgs e){
       if(rebuilding||e.RowIndex<0||e.ColumnIndex!=4)return;
-      var row=correction.Rows[e.RowIndex];var old=row.Tag as TfAdjustment;if(old==null)return;
+      var row=correction.Rows[e.RowIndex];var old=row.Tag as TfAdjustment;if(old==null||old.Previous==0)return;
       try{
+        var d=ReadDeduction(old,row.Cells[4].Value);
+        if(d!=old.Deduction){old.Report.ManualDeduction=d;old.Report.ChoicePrevious=old.Previous;dirty=true;}
         plans=TfCalc.Preview(pay,reports);var x=plans.Single(q=>q.Report==old.Report);row.Tag=x;
         row.Cells[4].Value=x.Deduction.HasValue?Money(x.Deduction.Value):"";
         row.Cells[5].Value=x.Corrected.HasValue?Zl(x.Corrected.Value):"—";row.Cells[6].Value=x.Note;row.ErrorText="";RefreshMetrics();
-      }catch(Exception ex){Tell(ex.Message);}
+      }catch(Exception ex){row.Cells[4].Value=old.Deduction.HasValue?Money(old.Deduction.Value):"";row.ErrorText=ex.Message;Tell(ex.Message);}
     }
     bool FocusMissing(){
-      foreach(DataGridViewRow row in grid.Rows){var s=row.Tag as TfSale;if(s!=null&&!s.Cost.HasValue){Tell("Uzupełnij cenę zakupu dla "+s.Phone+".");grid.CurrentCell=row.Cells[5];grid.Focus();grid.BeginEdit(true);return true;}}
-      foreach(DataGridViewRow row in correction.Rows){var x=row.Tag as TfAdjustment;if(x!=null&&!x.Corrected.HasValue){Tell("Wpisz kwotę do odjęcia: "+x.Report.Employee+" / "+x.Report.Day.ToString("dd.MM.yyyy")+". 0 oznacza już pomniejszony utarg.");correction.CurrentCell=row.Cells[4];correction.Focus();correction.BeginEdit(true);return true;}}
+      foreach(DataGridViewRow row in grid.Rows){var s=row.Tag as TfSale;if(s!=null&&(!s.Cost.HasValue||row.ErrorText!="")){Tell("Uzupełnij cenę zakupu dla "+s.Phone+".");grid.CurrentCell=row.Cells[5];grid.Focus();grid.BeginEdit(true);return true;}}
+      foreach(DataGridViewRow row in correction.Rows){var x=row.Tag as TfAdjustment;if(x!=null&&(!x.Corrected.HasValue||row.ErrorText!="")){Tell("Wpisz kwotę do odjęcia: "+x.Report.Employee+" / "+x.Report.Day.ToString("dd.MM.yyyy")+". 0 oznacza już pomniejszony utarg.");correction.CurrentCell=row.Cells[4];correction.Focus();correction.BeginEdit(true);return true;}}
       return false;
     }
     async Task Save(){
