@@ -1,0 +1,10 @@
+/LockOn Pilot.exe
+/LockOn-Pilot-Setup.exe
+/app.res
+/wersja.json
+*.user
+*.pdb
+bin/
+obj/
+
+/GSM_VAPE.exe
