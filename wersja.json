@@ -1,7 +1,7 @@
 {
-  "wersja": "6.2.5",
-  "sha256": "0d5321ca5eb72a67e91847ae5ecc5bb90ceab57ecc282d467206ed8dadb4e2c2",
-  "rozmiar": 381889,
-  "opis": "Zmieniono podpis w ustawieniach programu; mechanizm aktualizacji i rozliczenia bez zmian.",
+  "wersja": "6.3.0",
+  "sha256": "e97a751730aa751f0b8974997c8988afa90292dab5f919c1c81d62583bee9fdd",
+  "rozmiar": 927385,
+  "opis": "Pełny instalator dla nowych użytkowników oraz aktualizacje w jednym pliku. Zintegrowany silnik GSM/VAPE i Telefactory; konfiguracja Google wczytywana lokalnie.",
   "pilne": false
 }
