@@ -30,7 +30,7 @@ namespace LockOn5 {
     public bool Editing { get {return grid.IsCurrentCellInEditMode||correction.IsCurrentCellInEditMode;} }
     public TelefactoryPage(){
       Name="TelefactoryPage";AccessibleName="Rozliczenia Telefactory";Dock=DockStyle.Fill;Margin=new Padding(0);BackColor=Color.Transparent;
-      var root=Ui.Table("100%","110 70 100% 48 32"); Controls.Add(root);
+      var root=Ui.Table("100%","116 70 100% 48 32"); Controls.Add(root);
       var toolbar=Ui.Table("32% 38% 30%","40 34 24");
       payrollPicker=PickPayroll;
       payrollError=message=>MessageBox.Show(DialogOwner(),message,"LockOn Pilot — plik wypłat",MessageBoxButtons.OK,MessageBoxIcon.Warning);
@@ -53,7 +53,7 @@ namespace LockOn5 {
       Metric(metrics,0,"Wczytane zestawienia",reportCount);Metric(metrics,1,"Wykryte telefony",phoneCount);Metric(metrics,2,"Brak cen zakupu",missingCount);Metric(metrics,3,"Prowizja 10%",commission);
       root.At(metrics,0,1);
       // The calculation section never hides or replaces the list of phones.
-      var body=Ui.Table("100%","28 60% 28 40%");
+      var body=Ui.Table("100%","28 55% 28 45%");
       var title=Ui.Table("42% 58%","100%");
       title.At(Ui.Lbl("Telefony Telefactory",12,true),0,0);
       title.At(Ui.Lbl("Wpisz cenę zakupu w tabeli i naciśnij Enter.",9,false,true),1,0);body.At(title,0,0);
