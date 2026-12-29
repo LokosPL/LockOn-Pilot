@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Zainstaluj narzędzia budowania
-        run: sudo apt-get update && sudo apt-get install -y mono-devel binutils-mingw-w64-x86-64 gcc nsis
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mono-devel binutils-mingw-w64-x86-64 gcc nsis
       - name: Test silnika rozliczeń
         run: |
           mcs -langversion:7 -sdk:4.7.2 -r:System.Xml.Linq -r:System.IO.Compression -r:System.IO.Compression.FileSystem -out:/tmp/telefactory-tests.exe Telefactory.cs tests/TelefactoryTests.cs
@@ -25,6 +25,8 @@ jobs:
           python3 scripts/legacy-engine.py
           trap 'rm -f GSM_VAPE.exe' EXIT
           bash wydanie.sh --update-only
+          mono EngineCheck.exe GSM_VAPE.exe
+          if mono EngineCheck.exe Program.cs; then echo 'Invalid engine accepted'; exit 1; fi
           python3 scripts/verify-update.py
       - uses: actions/upload-artifact@v4
         with:

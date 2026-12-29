@@ -71,14 +71,12 @@ Function .onInit
     SetErrorLevel 31
     Abort
   ${EndIf}
-  ; Użyj zmiennej środowiskowej, aby przekazać pełną ścieżkę bez problemów z cudzysłowami.
-  System::Call 'kernel32::SetEnvironmentVariableW(w "LOCKON_UPDATE_ENGINE", w "$INSTDIR\GSM_VAPE.exe") i.r0'
-  ${If} $0 == 0
-    SetErrorLevel 32
-    Abort
-  ${EndIf}
+  ; Weryfikacja bez pośredniego interpretera poleceń, z obsługą ścieżek ze spacjami.
+  InitPluginsDir
+  SetOutPath "$PLUGINSDIR"
+  File "EngineCheck.exe"
   ClearErrors
-  ExecWait `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -Command "if ((Get-FileHash -LiteralPath $$env:LOCKON_UPDATE_ENGINE -Algorithm SHA256 -ErrorAction Stop).Hash -ieq '0bbdce7e111bf3dcb637b6e9bc785c49f5d3fbe57757d59b5b59d0f7821fdd4e') { exit 0 } else { exit 1 }"` $0
+  ExecWait '"$PLUGINSDIR\EngineCheck.exe" "$INSTDIR\GSM_VAPE.exe"' $0
   ${If} ${Errors}
     SetErrorLevel 33
     Abort
