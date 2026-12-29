@@ -169,7 +169,7 @@ namespace LockOn5 {
       a.At(Ui.Switch(H.F<CheckBox>("startup")), 0, 1); a.At(Toggle("Przycisk X zamyka program całkowicie", "Wyłączone: X chowa go przy zegarze i dalej pilnuje raportów", () => Cfg.XExits, v => Cfg.XExits = v), 1, 1);
       a.At(Toggle("Kopie zapasowe", "Dokumenty / LockOn kopie", () => Cfg.Backup, v => Cfg.Backup = v), 0, 2); darkSwitch = a.At(Toggle("Ciemny motyw", "Można też przełączyć na dole menu", () => Cfg.Dark, v => { if (v != Ui.Dark) ToggleTheme(); }), 1, 2); t.At(Ui.CardOf(a), 0, 0);
       var u = Ui.Table("50% 50%", "32 52 12 40 100%"); u.At(Ui.Head("Aktualizacje", "download", Ui.Ok), 0, 0, 2); u.At(Toggle("Aktualizuj automatycznie", "Po cichu, gdy okno jest schowane", () => Cfg.AutoUpdate, v => { Cfg.AutoUpdate = v; nextUpdate = DateTime.UtcNow.AddSeconds(5); }), 0, 1);
-      var src = Ui.Lbl("Źródło: github.com/" + Updater.Repo + " (gałąź " + Updater.Branch + ")" + "\nZainstalowana wersja: " + Updater.Current, 9.5f, false, true); u.At(src, 1, 1);
+      var src = Ui.Lbl("Stworzona przez Bartłomiej Motłoch - Nowogard Sklep\nZainstalowana wersja: " + Updater.Current, 9.5f, false, true); u.At(src, 1, 1);
       var ur = Ui.Table("190 100%", "100%"); ur.At(Ui.Btn("Sprawdź aktualizacje", Kind.Primary, async () => await Update(true), "refresh"), 0, 0); ur.At(updateInfo, 1, 0); u.At(ur, 0, 3, 2); t.At(Ui.CardOf(u), 0, 1); return Ui.Scroll(t, 396);
     }
     CheckBox Toggle(string text, string sub, Func<bool> get, Action<bool> set) { var c = new CheckBox { Text = text, Checked = get() }; Ui.Switch(c, sub); c.CheckedChanged += (s, e) => { set(c.Checked); Cfg.Save(); Refresh(); }; return c; }
