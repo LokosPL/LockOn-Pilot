@@ -17,7 +17,7 @@ namespace LockOn5 {
     readonly Label correctionHint=Ui.Lbl("",9,false,true);
     readonly DataGridView grid=new DataGridView(), correction=new DataGridView(); readonly TextBox threshold=new TextBox();
     readonly Button select,load,clear,save;
-    bool busy,dirty,rebuilding;
+    bool busy,dirty,rebuilding,syncing;
     static readonly CultureInfo Pl=CultureInfo.GetCultureInfo("pl-PL");
     static string Zl(decimal n){return n.ToString("N2",Pl)+" zł";}
     static string Money(decimal n){return n.ToString("N2",Pl);}
@@ -43,7 +43,7 @@ namespace LockOn5 {
       title.At(Ui.Lbl("Wpisz cenę zakupu w tabeli i naciśnij Enter.",9,false,true),1,0);body.At(title,0,0);
       SetGrid(grid,"Data",72,"Pracownik",80,"Telefon / IMEI",220,"Płatność",70,"Sprzedaż",83,"Zakup (zł)",86,"Zysk",80,"Prowizja",83);
       grid.AccessibleName="Lista sprzedanych telefonów";grid.Columns[5].ReadOnly=false;grid.Columns[5].ToolTipText="Wpisz cenę zakupu, np. 459,00. Enter zapisuje wartość.";
-      grid.CellValidating+=ValidateCost;grid.CellEndEdit+=EndCost;
+      grid.CellValidating+=ValidateCost;grid.CellValueChanged+=EndCost;grid.CellEndEdit+=EndCost;
       grid.CellDoubleClick+=(s,e)=>{if(e.RowIndex>=0&&e.ColumnIndex>=0){grid.CurrentCell=grid.Rows[e.RowIndex].Cells[5];grid.BeginEdit(true);}};
       Ui.Themed(()=>{grid.Columns[5].DefaultCellStyle.BackColor=Ui.Field; grid.Columns[5].DefaultCellStyle.ForeColor=Ui.Ink;});
       var phoneCard=Ui.CardOf(grid,6);phoneCard.Margin=new Padding(0,0,0,Ui.S(4));body.At(phoneCard,0,1);
@@ -52,7 +52,7 @@ namespace LockOn5 {
       SetGrid(correction,"Data",72,"Pracownik",84,"Utarg z wypłat",112,"Sprzedaż telefonów",112,"Odejmij (zł)",100,"Po korekcie*",112,"Status",150);
       correction.AccessibleName="Korekty utargu pracowników";correction.Columns[4].ReadOnly=false;
       correction.Columns[4].ToolTipText="Domyślnie pełna sprzedaż telefonów. Wpisz 0, jeśli kwoty telefonów są już odjęte, albo kwotę jeszcze nieodjętą.";
-      correction.CellValidating+=ValidateDeduction;correction.CellEndEdit+=EndDeduction;
+      correction.CellValidating+=ValidateDeduction;correction.CellValueChanged+=EndDeduction;correction.CellEndEdit+=EndDeduction;
       Ui.Themed(()=>{correction.Columns[4].DefaultCellStyle.BackColor=Ui.Field;correction.Columns[4].DefaultCellStyle.ForeColor=Ui.Ink;});
       var correctionCard=Ui.CardOf(correction,6);correctionCard.Margin=new Padding(0,0,0,Ui.S(4));body.At(correctionCard,0,3);root.At(body,0,2);
       var bottom=Ui.Table("177 90 100% 220","100%");
@@ -145,12 +145,16 @@ namespace LockOn5 {
       catch(Exception x){row.ErrorText=x.Message;Tell(x.Message);e.Cancel=true;}
     }
     void EndCost(object sender,DataGridViewCellEventArgs e){
-      if(rebuilding||e.RowIndex<0||e.ColumnIndex!=5)return;var row=grid.Rows[e.RowIndex];var s=row.Tag as TfSale;if(s==null)return;
-      // EndEdit can commit a value without raising CellValidating (e.g. save button).
-      // Always read the committed cell here, instead of overwriting it with stale model data.
-      try{var n=ReadCost(s,row.Cells[5].Value);if(n!=s.Cost){s.Cost=n;dirty=true;}row.ErrorText="";}
-      catch(Exception ex){row.ErrorText=ex.Message;Tell(ex.Message);}
-      row.Cells[5].Value=s.Cost.HasValue?Money(s.Cost.Value):"";row.Cells[6].Value=s.Cost.HasValue?Zl(s.Price-s.Cost.Value):"—";row.Cells[7].Value=s.Cost.HasValue?Zl(s.Commission):"—";RefreshMetrics();
+      if(rebuilding||syncing||e.RowIndex<0||e.ColumnIndex!=5)return;
+      var row=grid.Rows[e.RowIndex];var s=row.Tag as TfSale;if(s==null)return;
+      // CellValueChanged handles the committed value even when Windows does not
+      // raise CellEndEdit for an editor that remains in EditOnEnter mode.
+      syncing=true;
+      try{
+        var n=ReadCost(s,row.Cells[5].Value);if(n!=s.Cost){s.Cost=n;dirty=true;}row.ErrorText="";
+        row.Cells[6].Value=s.Cost.HasValue?Zl(s.Price-s.Cost.Value):"—";row.Cells[7].Value=s.Cost.HasValue?Zl(s.Commission):"—";RefreshMetrics();
+      }catch(Exception ex){row.ErrorText=ex.Message;Tell(ex.Message);}
+      finally{syncing=false;}
     }
     void ValidateDeduction(object sender,DataGridViewCellValidatingEventArgs e){
       if(rebuilding||e.RowIndex<0||e.ColumnIndex!=4)return;
@@ -159,15 +163,17 @@ namespace LockOn5 {
       catch(Exception ex){row.ErrorText=ex.Message;Tell(ex.Message);e.Cancel=true;}
     }
     void EndDeduction(object sender,DataGridViewCellEventArgs e){
-      if(rebuilding||e.RowIndex<0||e.ColumnIndex!=4)return;
+      if(rebuilding||syncing||e.RowIndex<0||e.ColumnIndex!=4)return;
       var row=correction.Rows[e.RowIndex];var old=row.Tag as TfAdjustment;if(old==null||old.Previous==0)return;
+      syncing=true;
       try{
         var d=ReadDeduction(old,row.Cells[4].Value);
         if(d!=old.Deduction){old.Report.ManualDeduction=d;old.Report.ChoicePrevious=old.Previous;dirty=true;}
         plans=TfCalc.Preview(pay,reports);var x=plans.Single(q=>q.Report==old.Report);row.Tag=x;
-        row.Cells[4].Value=x.Deduction.HasValue?Money(x.Deduction.Value):"";
+        // Don't write to the edited cell inside CellValueChanged.
         row.Cells[5].Value=x.Corrected.HasValue?Zl(x.Corrected.Value):"—";row.Cells[6].Value=x.Note;row.ErrorText="";RefreshMetrics();
-      }catch(Exception ex){row.Cells[4].Value=old.Deduction.HasValue?Money(old.Deduction.Value):"";row.ErrorText=ex.Message;Tell(ex.Message);}
+      }catch(Exception ex){row.ErrorText=ex.Message;Tell(ex.Message);}
+      finally{syncing=false;}
     }
     bool FocusMissing(){
       foreach(DataGridViewRow row in grid.Rows){var s=row.Tag as TfSale;if(s!=null&&(!s.Cost.HasValue||row.ErrorText!="")){Tell("Uzupełnij cenę zakupu dla "+s.Phone+".");grid.CurrentCell=row.Cells[5];grid.Focus();grid.BeginEdit(true);return true;}}
@@ -175,7 +181,10 @@ namespace LockOn5 {
       return false;
     }
     async Task Save(){
-      if(busy||pay==null||sales.Count==0||!grid.EndEdit()||!correction.EndEdit()||FocusMissing())return;
+      if(busy||pay==null||sales.Count==0||!grid.EndEdit()||!correction.EndEdit())return;
+      foreach(DataGridViewRow row in grid.Rows)EndCost(grid,new DataGridViewCellEventArgs(5,row.Index));
+      foreach(DataGridViewRow row in correction.Rows)EndDeduction(correction,new DataGridViewCellEventArgs(4,row.Index));
+      if(FocusMissing())return;
       decimal? limit=null;try{if(threshold.Text.Trim()!="")limit=TfCalc.Money(threshold.Text);}catch(Exception e){Tell(e.Message);return;}
       if(!limit.HasValue&&MessageBox.Show(this,"Nie podano progu. Program zachowa kwalifikację wynikającą z dotychczas wpisanych utargów. Sprawdź, czy po korekcie nadal przekraczają próg. Kontynuować?","Rozliczenia Telefactory",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
       using(var d=new SaveFileDialog{Title="Zapisz nową kopię wypłat",Filter="OpenDocument Spreadsheet (*.ods)|*.ods",DefaultExt="ods",AddExtension=true,FileName=Path.GetFileNameWithoutExtension(pay.Path)+" - Telefactory.ods"}){
