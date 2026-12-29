@@ -37,6 +37,8 @@ VIAddVersionKey /LANG=1045 "LegalCopyright" "LockOn"
 !insertmacro MUI_LANGUAGE "Polish"
 Var Update
 Var Show
+Var HadApp
+Var HadEngine
 
 !macro WaitFor SECONDS
   StrCpy $1 0
@@ -63,30 +65,6 @@ Function .onInit
   ${IfNot} ${Errors}
     StrCpy $Show 1
   ${EndIf}
-!ifdef UPDATE_ONLY
-  ; Pakiet aktualizacyjny nie zawiera silnika z danymi OAuth.
-  ${IfNot} ${FileExists} "$INSTDIR\GSM_VAPE.exe"
-  ${OrIfNot} ${FileExists} "$INSTDIR\LockOn Pilot.exe"
-    MessageBox MB_OK|MB_ICONSTOP "Ta aktualizacja wymaga już zainstalowanego LockOn Pilot 6.1.1." /SD IDOK
-    SetErrorLevel 31
-    Abort
-  ${EndIf}
-  ; Weryfikacja bez pośredniego interpretera poleceń, z obsługą ścieżek ze spacjami.
-  InitPluginsDir
-  SetOutPath "$PLUGINSDIR"
-  File "EngineCheck.exe"
-  ClearErrors
-  ExecWait '"$PLUGINSDIR\EngineCheck.exe" "$INSTDIR\GSM_VAPE.exe"' $0
-  ${If} ${Errors}
-    SetErrorLevel 33
-    Abort
-  ${EndIf}
-  ${If} $0 != 0
-    MessageBox MB_OK|MB_ICONSTOP "Silnik GSM_VAPE.exe nie jest zgodny z aktualizacją. Nie zmieniono programu." /SD IDOK
-    SetErrorLevel 34
-    Abort
-  ${EndIf}
-!endif
   ReadRegDWORD $0 HKLM "SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full" "Release"
   ${If} $0 < 461808
     MessageBox MB_OK|MB_ICONSTOP "LockOn wymaga .NET Framework 4.7.2 lub nowszego. Zainstaluj aktualizacje systemu Windows i spróbuj ponownie." /SD IDOK
@@ -96,6 +74,7 @@ Function .onInit
     !insertmacro WaitFor 120
     ; program nadal działa: nic nie zmieniaj, spróbuje następnym razem
     ${If} $0 P<> 0
+      SetErrorLevel 37
       Abort
     ${EndIf}
   ${Else}
@@ -118,28 +97,49 @@ FunctionEnd
 Section
   SetOutPath "$INSTDIR"
   SetOverwrite on
-  ; poprzednia wersja zostaje jako kopia, dopóki nowe pliki nie zostaną zapisane
-  Delete "$INSTDIR\LockOn Pilot.exe.poprzedni"
-  ClearErrors
-  Rename "$INSTDIR\LockOn Pilot.exe" "$INSTDIR\LockOn Pilot.exe.poprzedni"
-!ifdef UPDATE_ONLY
-  ${If} ${Errors}
-    SetErrorLevel 35
-    Abort
+  ; Jeden pakiet z wbudowanym, oczyszczonym silnikiem dla nowych i starych instalacji.
+  ; Zachowaj stare pliki do momentu zapisania całej nowej aplikacji.
+  StrCpy $HadApp 0
+  StrCpy $HadEngine 0
+  ${If} ${FileExists} "$INSTDIR\LockOn Pilot.exe"
+    Delete "$INSTDIR\LockOn Pilot.exe.poprzedni"
+    ClearErrors
+    Rename "$INSTDIR\LockOn Pilot.exe" "$INSTDIR\LockOn Pilot.exe.poprzedni"
+    ${If} ${Errors}
+      SetErrorLevel 35
+      Abort
+    ${EndIf}
+    StrCpy $HadApp 1
   ${EndIf}
-!endif
+  ${If} ${FileExists} "$INSTDIR\GSM_VAPE.exe"
+    Delete "$INSTDIR\GSM_VAPE.exe.poprzedni"
+    ClearErrors
+    Rename "$INSTDIR\GSM_VAPE.exe" "$INSTDIR\GSM_VAPE.exe.poprzedni"
+    ${If} ${Errors}
+      ${If} $HadApp == 1
+        Rename "$INSTDIR\LockOn Pilot.exe.poprzedni" "$INSTDIR\LockOn Pilot.exe"
+      ${EndIf}
+      SetErrorLevel 36
+      Abort
+    ${EndIf}
+    StrCpy $HadEngine 1
+  ${EndIf}
   ClearErrors
   File "LockOn Pilot.exe"
-!ifndef UPDATE_ONLY
-  File "GSM_VAPE.exe"
-!endif
   ${If} ${Errors}
     Delete "$INSTDIR\LockOn Pilot.exe"
-    Rename "$INSTDIR\LockOn Pilot.exe.poprzedni" "$INSTDIR\LockOn Pilot.exe"
+    ${If} $HadApp == 1
+      Rename "$INSTDIR\LockOn Pilot.exe.poprzedni" "$INSTDIR\LockOn Pilot.exe"
+    ${EndIf}
+    ${If} $HadEngine == 1
+      Rename "$INSTDIR\GSM_VAPE.exe.poprzedni" "$INSTDIR\GSM_VAPE.exe"
+    ${EndIf}
     SetErrorLevel 2
     MessageBox MB_OK|MB_ICONSTOP "Nie udało się zapisać plików programu." /SD IDOK
+    Abort
   ${Else}
     Delete "$INSTDIR\LockOn Pilot.exe.poprzedni"
+    Delete "$INSTDIR\GSM_VAPE.exe.poprzedni"
     WriteUninstaller "$INSTDIR\Odinstaluj.exe"
     WriteRegStr HKCU "${KEY}" "DisplayName" "LockOn Pilot"
     WriteRegStr HKCU "${KEY}" "DisplayVersion" "${VER}"
@@ -186,6 +186,7 @@ Section "Uninstall"
   Delete "$INSTDIR\LockOn Pilot.exe"
   Delete "$INSTDIR\LockOn Pilot.exe.poprzedni"
   Delete "$INSTDIR\GSM_VAPE.exe"
+  Delete "$INSTDIR\GSM_VAPE.exe.poprzedni"
   Delete "$INSTDIR\Odinstaluj.exe"
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\LockOn Pilot.lnk"
@@ -194,3 +195,4 @@ Section "Uninstall"
   DeleteRegKey HKCU "${KEY}"
   DeleteRegValue HKCU "${RUN}" "LockOnArkusze"
 SectionEnd
+

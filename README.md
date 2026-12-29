@@ -1,10 +1,19 @@
 # LockOn Pilot
 
-Oryginalny projekt aplikacji desktopowej LockOn Pilot (C#/.NET Framework 4.7.2, WinForms). Główne okno, system aktualizacji, zasoby i instalator są w repozytorium. `GSM_VAPE.exe` to dotychczasowy, niezmieniony silnik binarny; jego źródła nie były w przekazanym archiwum. Nie jest śledzony przez Git: skanowanie wykryło w nim dane OAuth Google. Nie publikuj go ani nowego instalatora zawierającego te dane przed rozwiązaniem problemu. Program weryfikuje sumę SHA-256 silnika przed startem.
+LockON Pilot to aplikacja desktopowa Windows (C#/.NET Framework 4.7.2, WinForms). Główne okno, system aktualizacji, zasoby i instalator są w repozytorium. Silnik z przekazanego archiwum jest binarną zależnością; jego źródła nie były w archiwum. Od 6.3.0 silnik jest umieszczony w pliku LockOn Pilot.exe po usunięciu wbudowanej konfiguracji OAuth. Oryginał nie jest śledzony przez Git ani publikowany w nowym pakiecie.
+
+## Instalacja (Windows)
+
+1. [Pobierz pełny instalator](https://raw.githubusercontent.com/LokosPL/LockOn-Pilot/aktualizacje/LockOn-Pilot-Setup.exe).
+2. Uruchom pobrany plik LockOn-Pilot-Setup.exe i zakończ instalację; program instaluje się dla bieżącego użytkownika bez praw administratora. Wymaga .NET Framework 4.7.2 lub nowszego.
+3. Uruchom skrót LockON Pilot. Nie potrzebujesz osobnego GSM_VAPE.exe.
+4. Aktualizacje: Ustawienia → Program → Sprawdź aktualizacje (lub automatycznie po schowaniu programu). Ten sam instalator nadaje się do pierwszej instalacji i aktualizacji.
+
+Google jest opcjonalny. Nowe instalacje: w Ustawienia → Konto Google kliknij **Wczytaj konfigurację Google (JSON)** i wybierz firmowy plik klienta OAuth typu aplikacja komputerowa (Desktop), otrzymany prywatnie od administratora projektu Google. Następnie kliknij Połącz z Google. Konfiguracja pozostaje lokalna i nie jest publikowana. Nie przesyłaj plików konfiguracji ani tokenów do repozytorium. Wcześniejsza lokalna konfiguracja konta jest zachowywana przy aktualizacji; w razie potrzeby ponownie wczytaj plik JSON. Praca na lokalnych arkuszach i Telefactory nie wymaga połączenia Google.
 
 ## Budowanie
 
-Na Linuxie: `mono-devel`, `binutils-mingw-w64-x86-64`, `gcc`, `nsis`. Uruchom `bash wydanie.sh`. Po dostarczeniu bezpiecznej zależności `GSM_VAPE.exe` można zbudować instalator. GitHub Actions weryfikuje logikę rozliczeń, buduje pakiet `--update-only` bez silnika OAuth i testuje aktualizację na Windows. Opcja `bash wydanie.sh --app-only` buduje wyłącznie powłokę programu. Pakiet aktualizacyjny wymaga zgodnego, już zainstalowanego silnika 6.1.1; nie nadaje się do świeżej instalacji. Zależność do kompilacji pobierana jest z istniejącego, przypiętego instalatora i weryfikowana sumą; nie jest częścią nowego pakietu. Przed opublikowaniem przetestuj instalację i działanie na Windows, w tym aktualizację istniejącej wersji. Gałąź `aktualizacje` jest kanałem dystrybucji; program pobiera z niej `wersja.json` i instalator. Publikacja wymaga zgodnej sumy SHA-256, rozmiaru i numeru wersji. Wydanie aktualizacyjne bez silnika może zostać opublikowane po udanym teście na Windows; nie publikuj pełnego instalatora zawierającego dotychczasowe dane OAuth. Nie umieszczaj dokumentów wypłat, ustawień ani danych logowania w repozytorium.
+Na Linuxie: `mono-devel`, `binutils-mingw-w64-x86-64`, `gcc`, `nsis`. Uruchom `python3 scripts/legacy-engine.py` (lub `--source /ścieżka/GSM_VAPE.exe` z zaufanym oryginałem), aby przygotować oczyszczoną zależność, następnie `bash wydanie.sh`. Zależność do kompilacji pobierana jest z istniejącego, przypiętego instalatora i weryfikowana sumą; wyłącznie oczyszczona wersja trafia do zasobu aplikacji. Budowanie bez prawidłowej sumy kontrolnej oczyszczonego silnika jest blokowane. GitHub Actions weryfikuje logikę rozliczeń, testuje czystą instalację i aktualizację na Windows, po czym publikuje instalator w gałęzi `aktualizacje` wraz z wersją i sumą kontrolną. Nie umieszczaj oryginalnego silnika, dokumentów wypłat, ustawień ani danych logowania w repozytorium.
 
 ## Rozliczenia Telefactory – 6.2.4
 
@@ -15,5 +24,6 @@ Obsługiwany jest dostarczony układ ODS: raport z gotówką A/B, kartą H/I, dz
 ## Historia źródeł
 
 Odtworzono projekt z przekazanego archiwum źródłowego 6.1.0. Instalator produkcyjny wcześniej był w wersji 6.1.1; nowy kod zawiera własne usprawnienia buforowania i przełączania ekranów, a nie gwarantowaną kopię zmian 6.1.1.
+
 
 

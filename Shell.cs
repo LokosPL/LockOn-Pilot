@@ -140,13 +140,28 @@ namespace LockOn5 {
       t.At(bar, 0, 0); t.At(body, 0, 1); Section(0); return t;
     }
     Control SecGoogle() {
-      var t = Ui.Table("100%", "286 176"); var c = Ui.Table("100% 190", "32 44 46 14 24 12 24 44");
+      var t = Ui.Table("100%", "336 176"); var c = Ui.Table("100% 190", "32 44 46 46 14 24 12 24 44");
       c.At(Ui.Head("Połączenie z Google", "user", Ui.Gsm), 0, 0, 2); c.At(Ui.Style(H.F<Label>("connectionText"), 10, false, true), 0, 1, 2);
       var con = H.F<Button>("connect"); con.Dock = DockStyle.Fill; con.Margin = new Padding(0, Ui.S(2), Ui.S(10), Ui.S(2)); Ui.Skin(con, Kind.Primary); c.At(con, 0, 2); var dis = H.F<Button>("disconnect"); dis.Dock = DockStyle.Fill; dis.Margin = new Padding(0, Ui.S(2), 0, Ui.S(2)); Ui.Skin(dis, Kind.Secondary); c.At(dis, 1, 2); con.Click += (s, e) => { wasOut = true; Cfg.LoggedOutByUser = false; Cfg.Save(); }; dis.Click += (s, e) => { wasOut = true; Cfg.LoggedOutByUser = true; Cfg.LoginMark = ""; Cfg.LoginUtc = ""; Cfg.Save(); };
-      c.At(session, 0, 4, 2); sessionBar.Draw = (g, r) => { var d = Session.DaysLeft(Cfg, DateTime.UtcNow); float h = Ui.S(7); Ui.Fill(g, new RectangleF(0, 1, r.Width - 1, h), h, Ui.Field); if (d != null && H.Google.Connected) Ui.Fill(g, new RectangleF(0, 1, Math.Max(h, (float)(d.Value / Session.TestDays) * (r.Width - 1)), h), h, d < 1.5 ? Ui.Warn : Ui.Ok); }; c.At(sessionBar, 0, 5, 2);
+      var config=Ui.Btn("Wczytaj konfigurację Google (JSON)", Kind.Secondary, ImportGoogleConfig, "file"); c.At(config,0,3);
+      c.At(Ui.Lbl("Firmowy plik klienta Desktop",9,false,true),1,3);
+      c.At(session, 0, 5, 2); sessionBar.Draw = (g, r) => { var d = Session.DaysLeft(Cfg, DateTime.UtcNow); float h = Ui.S(7); Ui.Fill(g, new RectangleF(0, 1, r.Width - 1, h), h, Ui.Field); if (d != null && H.Google.Connected) Ui.Fill(g, new RectangleF(0, 1, Math.Max(h, (float)(d.Value / Session.TestDays) * (r.Width - 1)), h), h, d < 1.5 ? Ui.Warn : Ui.Ok); }; c.At(sessionBar, 0, 6, 2);
       c.At(Toggle("Odnawiaj logowanie automatycznie", "Gdy sesja się kończy, program sam otworzy stronę Google. Zostaje wybór konta i zgoda.", () => Cfg.AutoLogin, v => Cfg.AutoLogin = v), 0, 7, 2); t.At(Ui.CardOf(c), 0, 0);
       var p = Ui.Table("100% 270", "30 44 50"); p.At(Ui.Head("Logowanie na stałe", "key", Ui.Warn), 0, 0, 2); p.At(Ui.Lbl("W trybie testowym Google kończy sesję po 7 dniach. Kliknij „Publish app” na stronie projektu Google, a potem odłącz i połącz konto ponownie. To jednorazowa zmiana.", 9.5f, false, true), 0, 1, 2);
-      p.At(Toggle("Projekt Google jest w trybie testowym", "Wyłącz po opublikowaniu projektu i ponownym połączeniu.", () => Cfg.TestingProject, v => Cfg.TestingProject = v), 0, 2); var pub = Ui.Btn("Otwórz ustawienia projektu", Kind.Secondary, () => Open("https://console.cloud.google.com/auth/audience")); pub.Margin = new Padding(0, Ui.S(5), 0, Ui.S(5)); p.At(pub, 1, 2); t.At(Ui.CardOf(p), 0, 1); return Ui.Scroll(t, 476);
+      p.At(Toggle("Projekt Google jest w trybie testowym", "Wyłącz po opublikowaniu projektu i ponownym połączeniu.", () => Cfg.TestingProject, v => Cfg.TestingProject = v), 0, 2); var pub = Ui.Btn("Otwórz ustawienia projektu", Kind.Secondary, () => Open("https://console.cloud.google.com/auth/audience")); pub.Margin = new Padding(0, Ui.S(5), 0, Ui.S(5)); p.At(pub, 1, 2); t.At(Ui.CardOf(p), 0, 1); return Ui.Scroll(t, 526);
+    }
+    void ImportGoogleConfig() {
+      if(!H.Idle){MessageBox.Show(w,"Poczekaj na zakończenie bieżącej operacji.","LockOn Pilot");return;}
+      if(H.Google.Connected){MessageBox.Show(w,"Najpierw odłącz dotychczasowe konto Google.","LockOn Pilot");return;}
+      using(var d=new OpenFileDialog{Title="Wybierz firmową konfigurację klienta OAuth Google",Filter="Konfiguracja JSON (*.json)|*.json",CheckFileExists=true}){
+        if(d.ShowDialog(w)!=DialogResult.OK)return;
+        try{
+          H.Google.ImportClient(d.FileName);
+          H.Call("UpdateConnection");
+          Cfg.LoggedOutByUser=false;Cfg.Save();
+          MessageBox.Show(w,"Konfiguracja została zapisana lokalnie. Kliknij Połącz z Google.","LockOn Pilot",MessageBoxButtons.OK,MessageBoxIcon.Information);
+        }catch(Exception){MessageBox.Show(w,"Nie udało się wczytać konfiguracji. Wybierz poprawny plik JSON klienta OAuth typu aplikacja komputerowa.","LockOn Pilot",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
+      }
     }
     Control SecReports(Button saveFilter) {
       var t = Ui.Table("100%", "180 240 206");
@@ -188,6 +203,7 @@ namespace LockOn5 {
     // ---------- Praca w tle ----------
     void Refresh() {
       Announce(); Remind(); TellErrors(); Titled(); if (sideStatus != null) sideStatus.Invalidate(); if (!ReferenceEquals(shown, H.Book)) { shown = H.Book; byAddress = new Dictionary<string, Sale>(); if (shown != null) foreach (var s in shown.Sales) byAddress[s.Address] = s; H.F<DataGridView>("grid").Invalidate(); } split.Invalidate();
+      if(!H.Google.HasClient) H.F<Label>("connectionText").Text = "Google jest opcjonalny. Wczytaj firmowy plik konfiguracji klienta Desktop, a następnie połącz konto.";
       var d = Session.DaysLeft(Cfg, DateTime.UtcNow); bool on = H.Google.Connected && !H.Google.NeedsLogin; session.Text = !on ? "Konto nie jest połączone." : !Cfg.TestingProject ? "Sesja bez limitu 7 dni. Odświeża się sama." : d == null ? "Połączono w starszej wersji. Licznik 7 dni ruszy po następnym logowaniu." : d.Value <= 0 ? "Minęło 7 dni od logowania. Google może w każdej chwili poprosić o ponowne." : "Sesja testowa: zostało około " + Days(d.Value) + ". Połączenie odświeża się samo.";
       sessionBar.Invalidate(); watchInfo.Text = !Cfg.Watch ? "Obserwowanie wyłączone." : !Directory.Exists(Cfg.WatchFolder) ? "Ten folder nie istnieje. Wybierz inny." : "Szukam plików .xlsx ze słowem „Sprzedaż”, miejscowością „" + H.Prefs.GooglePlace + "”, miesiącem i rokiem w nazwie.";
     }
@@ -279,4 +295,5 @@ namespace LockOn5 {
     public static void ShowExisting() { typeof(MainWindow).Assembly.GetType("GsmVapePortable.Native").GetMethod("ShowExisting", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static).Invoke(null, null); }
   }
 }
+
 

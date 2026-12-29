@@ -22,7 +22,7 @@ class TelefactoryUiTests {
   [STAThread] static int Main(string[] args){
     try{
       Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
-      var asm=Assembly.LoadFrom(Path.Combine(args[0],"LockOn Pilot.exe"));var calc=asm.GetType("LockOn5.TfCalc",true);
+      var asm=Assembly.LoadFrom(Path.Combine(args[0],"LockOn Pilot.exe"));asm.GetType("LockOn5.Program",true).GetMethod("PrepareEngine",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,null);var calc=asm.GetType("LockOn5.TfCalc",true);
       var payroll=calc.GetMethod("Payroll").Invoke(null,new object[]{Path.Combine(args[1],"pay.ods")});
       var scan=calc.GetMethod("ScanAll");var staff=Get(payroll,"People");
       using(var page=(Control)Activator.CreateInstance(asm.GetType("LockOn5.TelefactoryPage",true),true))
@@ -54,3 +54,4 @@ class TelefactoryUiTests {
     } catch(Exception e){Console.Error.WriteLine(e);return 1;}
   }
 }
+

@@ -23,33 +23,70 @@ jobs:
           mcs -langversion:7 -sdk:4.7.2 -r:System.Xml.Linq -r:System.IO.Compression -r:System.IO.Compression.FileSystem -out:/tmp/telefactory-tests.exe Telefactory.cs tests/TelefactoryTests.cs
           mono /tmp/telefactory-tests.exe ui-fixtures
           mcs -langversion:7 -sdk:4.7.2 -r:System.Windows.Forms -r:System.Drawing -out:TelefactoryUiTests.exe tests/TelefactoryUiTests.cs
-      - name: Budowa pakietu aktualizacyjnego bez silnika OAuth
+          mcs -langversion:7 -sdk:4.7.2 -r:System.Core -out:EmbeddedEngineTests.exe tests/EmbeddedEngineTests.cs
+      - name: Budowa pełnego instalatora bez wbudowanych danych OAuth
         run: |
           python3 scripts/legacy-engine.py
           trap 'rm -f GSM_VAPE.exe' EXIT
-          bash wydanie.sh --update-only
-          mono EngineCheck.exe GSM_VAPE.exe
-          if mono EngineCheck.exe Program.cs; then echo 'Invalid engine accepted'; exit 1; fi
+          bash wydanie.sh
           python3 scripts/verify-update.py
       - uses: actions/upload-artifact@v4
         with:
-          name: LockOn-update-6.2.5
+          name: LockOn-update-6.3.0
           path: |
             LockOn-Pilot-Setup.exe
             wersja.json
             TelefactoryUiTests.exe
+            EmbeddedEngineTests.exe
             ui-fixtures/
           if-no-files-found: error
-  windows-smoke:
+  windows-fresh:
     runs-on: windows-latest
     needs: build
     timeout-minutes: 10
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: LockOn-update-6.2.5
+          name: LockOn-update-6.3.0
           path: new-update
-      - name: Sprawdź aktualizację istniejącej instalacji 6.2.4
+      - name: Czysta instalacja i test wbudowanego silnika
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $appDir = Join-Path $env:LOCALAPPDATA 'Programs\LockOn Pilot'
+          if (Test-Path $appDir) { throw 'Fresh runner unexpectedly has an installation' }
+          $metadata = Get-Content new-update/wersja.json -Raw | ConvertFrom-Json
+          $newPath = (Resolve-Path new-update/LockOn-Pilot-Setup.exe).Path
+          if ((Get-FileHash $newPath -Algorithm SHA256).Hash -ne $metadata.sha256) { throw 'Incorrect setup SHA' }
+          $install = Start-Process $newPath -ArgumentList '/S' -PassThru
+          if (!$install.WaitForExit(90000) -or $install.ExitCode -ne 0) { throw 'Fresh installation failed' }
+          $app = Join-Path $appDir 'LockOn Pilot.exe'
+          if ((Get-Item $app).VersionInfo.FileVersion -notmatch '^6\.3\.0') { throw 'Incorrect installed version' }
+          if (Test-Path (Join-Path $appDir 'GSM_VAPE.exe')) { throw 'Separate legacy engine in new installation' }
+          if (!(Test-Path (Join-Path $appDir 'Odinstaluj.exe'))) { throw 'Missing uninstaller' }
+          Start-Process $app -ArgumentList '--telefactory' -WorkingDirectory $appDir
+          $until = (Get-Date).AddSeconds(60)
+          do { Start-Sleep -Seconds 2; $proc = Get-Process -Name 'LockOn Pilot' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -match 'LockOn Pilot.*Rozliczenia Telefactory' } } until ($proc -or (Get-Date) -ge $until)
+          if (!$proc) { Get-Process -Name 'LockOn Pilot' -ErrorAction SilentlyContinue | Select-Object Id,MainWindowTitle | Format-List; throw 'Fresh application window not confirmed' }
+          Get-Process -Name 'LockOn Pilot' -ErrorAction SilentlyContinue | Stop-Process -Force
+          $engineTest = (Resolve-Path new-update/EmbeddedEngineTests.exe).Path
+          & $engineTest $appDir fresh
+          if ($LASTEXITCODE -ne 0) { throw 'Fresh embedded engine test failed' }
+          $uiTest = (Resolve-Path new-update/TelefactoryUiTests.exe).Path
+          $fixtures = (Resolve-Path new-update/ui-fixtures).Path
+          & $uiTest $appDir $fixtures
+          if ($LASTEXITCODE -ne 0) { throw 'Telefactory UI editing test failed' }
+          Write-Host 'Fresh installation, embedded engine, local Google configuration and Telefactory verified.'
+  windows-upgrade:
+    runs-on: windows-latest
+    needs: build
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: LockOn-update-6.3.0
+          path: new-update
+      - name: Aktualizacja z 6.2.5 i zachowanie ustawień Google
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -59,42 +96,40 @@ jobs:
           $old = Start-Process $base -ArgumentList '/S' -PassThru
           if (!$old.WaitForExit(60000) -or $old.ExitCode -ne 0) { throw 'Base installation failed' }
           $appDir = Join-Path $env:LOCALAPPDATA 'Programs\LockOn Pilot'
-          $engine = Join-Path $appDir 'GSM_VAPE.exe'
-          $oldHash = (Get-FileHash $engine -Algorithm SHA256).Hash
-          if ($oldHash -ne '0bbdce7e111bf3dcb637b6e9bc785c49f5d3fbe57757d59b5b59d0f7821fdd4e') { throw 'Unexpected engine' }
-          $previous = Join-Path $env:RUNNER_TEMP 'previous-6.2.4.exe'
-          Invoke-WebRequest 'https://raw.githubusercontent.com/LokosPL/LockOn-Pilot/c5f2641ca960ab60f919fe5deb1eabcc4c8ec52f/LockOn-Pilot-Setup.exe' -OutFile $previous
-          if ((Get-FileHash $previous -Algorithm SHA256).Hash -ne '33d8eb51bbd7d7e8a801a887183ddb10cfa75bfeb5f03ead6c991377a5bfbd18') { throw 'Incorrect previous installer' }
+          $legacy = Join-Path $appDir 'GSM_VAPE.exe'
+          if ((Get-FileHash $legacy -Algorithm SHA256).Hash -ne '0bbdce7e111bf3dcb637b6e9bc785c49f5d3fbe57757d59b5b59d0f7821fdd4e') { throw 'Unexpected legacy engine' }
+          $previous = Join-Path $env:RUNNER_TEMP 'previous-6.2.5.exe'
+          Invoke-WebRequest 'https://raw.githubusercontent.com/LokosPL/LockOn-Pilot/0f2be44f2f86ecf22bcf83e9340d15f76d16d4cd/LockOn-Pilot-Setup.exe' -OutFile $previous
+          if ((Get-FileHash $previous -Algorithm SHA256).Hash -ne '0d5321ca5eb72a67e91847ae5ecc5bb90ceab57ecc282d467206ed8dadb4e2c2') { throw 'Incorrect previous installer' }
           $prior = Start-Process $previous -ArgumentList '/S' -PassThru
           if (!$prior.WaitForExit(90000) -or $prior.ExitCode -ne 0) { throw 'Previous update failed' }
-          if ((Get-Item (Join-Path $appDir 'LockOn Pilot.exe')).VersionInfo.FileVersion -notmatch '^6\.2\.4') { throw 'Incorrect previous installed version' }
+          $app = Join-Path $appDir 'LockOn Pilot.exe'
+          if ((Get-Item $app).VersionInfo.FileVersion -notmatch '^6\.2\.5') { throw 'Incorrect previous installed version' }
+          # Start the installed app once: the legacy constructor stores the client
+          # configuration locally. No real account login is performed in CI.
+          Start-Process $app -WorkingDirectory $appDir
+          $until = (Get-Date).AddSeconds(60)
+          do { Start-Sleep -Seconds 2; $proc=Get-Process -Name 'LockOn Pilot' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -match 'LockOn Pilot.*Arkusze GSM' } } until ($proc -or (Get-Date) -ge $until)
+          if (!$proc) { throw 'Previous application window not confirmed' }
+          Get-Process -Name 'LockOn Pilot' -ErrorAction SilentlyContinue | Stop-Process -Force
           $metadata = Get-Content new-update/wersja.json -Raw | ConvertFrom-Json
           $newPath = (Resolve-Path new-update/LockOn-Pilot-Setup.exe).Path
           if ((Get-FileHash $newPath -Algorithm SHA256).Hash -ne $metadata.sha256) { throw 'Incorrect update SHA' }
           $new = Start-Process $newPath -ArgumentList '/S','/UPDATE','/SHOW' -PassThru
-          if (!$new.WaitForExit(90000)) { throw 'Update installer timed out' }
-          Write-Host ('Update installer exit code: ' + $new.ExitCode)
-          if ($new.ExitCode -ne 0) { throw ('Update installation failed with code ' + $new.ExitCode) }
-          if ((Get-FileHash $engine -Algorithm SHA256).Hash -ne $oldHash) { throw 'Engine was modified' }
-          if ((Get-Item (Join-Path $appDir 'LockOn Pilot.exe')).VersionInfo.FileVersion -notmatch '^6\.2\.5') { throw 'Incorrect installed version' }
+          if (!$new.WaitForExit(90000) -or $new.ExitCode -ne 0) { throw 'Update installation failed' }
+          if ((Get-Item $app).VersionInfo.FileVersion -notmatch '^6\.3\.0') { throw 'Incorrect installed version' }
+          if ((Test-Path $legacy) -or (Test-Path "$legacy.poprzedni")) { throw 'Legacy engine not removed after successful migration' }
           $until = (Get-Date).AddSeconds(60)
-          do { Start-Sleep -Seconds 2; $proc = Get-Process -Name 'LockOn Pilot' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -match 'LockOn Pilot.*Arkusze GSM' } } until ($proc -or (Get-Date) -ge $until)
-          if (!$proc) { Get-Process -Name 'LockOn Pilot' -ErrorAction SilentlyContinue | Select-Object Id,MainWindowTitle | Format-List; throw 'New main window not confirmed; do not publish' }
+          do { Start-Sleep -Seconds 2; $proc=Get-Process -Name 'LockOn Pilot' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -match 'LockOn Pilot.*Arkusze GSM' } } until ($proc -or (Get-Date) -ge $until)
+          if (!$proc) { Get-Process -Name 'LockOn Pilot' -ErrorAction SilentlyContinue | Select-Object Id,MainWindowTitle | Format-List; throw 'Updated main window not confirmed' }
           Get-Process -Name 'LockOn Pilot' -ErrorAction SilentlyContinue | Stop-Process -Force
-          $app = Join-Path $appDir 'LockOn Pilot.exe'
-          Start-Process $app -ArgumentList '--telefactory' -WorkingDirectory $appDir
-          $until = (Get-Date).AddSeconds(60)
-          do { Start-Sleep -Seconds 2; $proc = Get-Process -Name 'LockOn Pilot' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -match 'LockOn Pilot.*Rozliczenia Telefactory' } } until ($proc -or (Get-Date) -ge $until)
-          if (!$proc) { Get-Process -Name 'LockOn Pilot' -ErrorAction SilentlyContinue | Select-Object Id,MainWindowTitle | Format-List; throw 'Embedded Telefactory page not confirmed' }
-          Get-Process -Name 'LockOn Pilot' -ErrorAction SilentlyContinue | Stop-Process -Force
-          $uiTest = (Resolve-Path new-update/TelefactoryUiTests.exe).Path
-          $fixtures = (Resolve-Path new-update/ui-fixtures).Path
-          & $uiTest $appDir $fixtures
-          if ($LASTEXITCODE -ne 0) { throw 'Telefactory UI editing test failed' }
-          Write-Host 'Update 6.2.4 to 6.2.5 and embedded Telefactory page verified; original engine unchanged.' 
+          $engineTest = (Resolve-Path new-update/EmbeddedEngineTests.exe).Path
+          & $engineTest $appDir upgrade
+          if ($LASTEXITCODE -ne 0) { throw 'Google configuration migration failed' }
+          Write-Host 'Upgrade 6.2.5 to 6.3.0: old engine removed, local Google configuration preserved.'
   publish:
     runs-on: ubuntu-latest
-    needs: [build, windows-smoke]
+    needs: [build, windows-fresh, windows-upgrade]
     if: github.ref == 'refs/heads/main'
     permissions:
       contents: write
@@ -106,7 +141,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/download-artifact@v4
         with:
-          name: LockOn-update-6.2.5
+          name: LockOn-update-6.3.0
           path: candidate
       - name: Opublikuj sprawdzoną aktualizację
         shell: bash
@@ -125,9 +160,17 @@ jobs:
           PY
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add -- LockOn-Pilot-Setup.exe wersja.json
+          cat > README.md <<'EOF'
+          # LockON Pilot – instalacja i aktualizacje
+          [Pobierz pełny instalator dla Windows](https://raw.githubusercontent.com/LokosPL/LockOn-Pilot/aktualizacje/LockOn-Pilot-Setup.exe).
+          Uruchom pobrany plik, zainstaluj program i otwórz LockON Pilot. Kolejne aktualizacje pobierają się z tego samego kanału.
+          Telefactory: wybierz plik wypłat ODS, dodaj dzienne zestawienia ODS, wpisz ceny zakupu i zapisz kopię wypłat.
+          Google jest opcjonalny. Nowe instalacje wczytują firmowy plik klienta OAuth typu Desktop w ustawieniach, przekazany prywatnie przez administratora; nie publikujemy konfiguracji.
+          EOF
+          git add -- LockOn-Pilot-Setup.exe wersja.json README.md
           if git diff --cached --quiet; then exit 0; fi
-          git commit -m 'Wersja 6.2.5 – podpis twórcy w ustawieniach'
+          git commit -m 'Wersja 6.3.0 – pełny instalator i zintegrowany silnik'
           git push origin HEAD:aktualizacje
+
 
 
