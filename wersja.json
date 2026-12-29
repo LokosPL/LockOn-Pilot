@@ -1,7 +1,7 @@
 {
-  "wersja": "6.2.2",
-  "sha256": "d5e787e982d68fe4a4220387a01b69bf7b208af1afd108e15fda0768af7dac4d",
-  "rozmiar": 381430,
-  "opis": "Telefactory w głównym oknie: wspólne zmiany, osobne przypisanie telefonów i utargów, potwierdzanie rozbieżności oraz ceny zakupu w tabeli.",
+  "wersja": "6.2.3",
+  "sha256": "4cb3ce4f283411d342908cfe8f8698428666a25c7340c1e8e7900001004a565c",
+  "rozmiar": 381898,
+  "opis": "Telefactory: telefony i korekty razem, tylko dni z telefonami, automatyczna korekta od utargu w wypłatach oraz edycja części odjętej wcześniej.",
   "pilne": false
 }
