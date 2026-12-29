@@ -1,7 +1,7 @@
 {
-  "wersja": "6.3.0",
-  "sha256": "e97a751730aa751f0b8974997c8988afa90292dab5f919c1c81d62583bee9fdd",
-  "rozmiar": 927385,
-  "opis": "Pełny instalator dla nowych użytkowników oraz aktualizacje w jednym pliku. Zintegrowany silnik GSM/VAPE i Telefactory; konfiguracja Google wczytywana lokalnie.",
+  "wersja": "6.3.1",
+  "sha256": "4f27f4eb0b65a884bd43757be5983a1d370de64b0a41eba0a27cc669afccdc30",
+  "rozmiar": 929504,
+  "opis": "Hotfix Telefactory: poprawiony wybór i odczyt pliku wypłat ODS, wklejanie ścieżki oraz przeciąganie pliku. Czytelny komunikat błędu bez utraty dotychczasowych rozliczeń.",
   "pilne": false
 }
