@@ -1,7 +1,7 @@
 {
-  "wersja": "6.1.1",
-  "sha256": "48dbea2c8083f8e30d7ebb638f70e6632cba64f8ad44e789cb8eba9c6f973871",
-  "rozmiar": 889630,
-  "opis": "Płynniejsze działanie.\n- Przełączanie zakładek i sekcji ustawień bez migania.\n- Szybsze rysowanie okna i zmiana motywu.",
+  "wersja": "6.2.0",
+  "sha256": "fa9a54004579770864a59a3cda8a222ff16eac7a13144b45120eff2664553c66",
+  "rozmiar": 376817,
+  "opis": "Rozliczenia Telefactory: import zestawień ODS, ceny zakupu, korekta dziennego utargu i osobne prowizje 10%.",
   "pilne": false
 }
