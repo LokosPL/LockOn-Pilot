@@ -64,24 +64,28 @@ Function .onInit
     StrCpy $Show 1
   ${EndIf}
 !ifdef UPDATE_ONLY
-  ; Pakiet aktualizacyjny celowo nie zawiera silnika z danymi OAuth.
+  ; Pakiet aktualizacyjny nie zawiera silnika z danymi OAuth.
   ${IfNot} ${FileExists} "$INSTDIR\GSM_VAPE.exe"
   ${OrIfNot} ${FileExists} "$INSTDIR\LockOn Pilot.exe"
     MessageBox MB_OK|MB_ICONSTOP "Ta aktualizacja wymaga już zainstalowanego LockOn Pilot 6.1.1." /SD IDOK
-    SetErrorLevel 3
+    SetErrorLevel 31
     Abort
   ${EndIf}
-  SetOutPath "$INSTDIR"
-  System::Call 'kernel32::SetCurrentDirectoryW(w "$INSTDIR") i.r0'
+  ; Użyj zmiennej środowiskowej, aby przekazać pełną ścieżkę bez problemów z cudzysłowami.
+  System::Call 'kernel32::SetEnvironmentVariableW(w "LOCKON_UPDATE_ENGINE", w "$INSTDIR\GSM_VAPE.exe") i.r0'
   ${If} $0 == 0
-    SetErrorLevel 3
+    SetErrorLevel 32
     Abort
   ${EndIf}
-  nsExec::Exec `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "if ((Get-FileHash -LiteralPath 'GSM_VAPE.exe' -Algorithm SHA256 -ErrorAction Stop).Hash -ieq '0bbdce7e111bf3dcb637b6e9bc785c49f5d3fbe57757d59b5b59d0f7821fdd4e') { exit 0 } else { exit 1 }"`
-  Pop $0
+  ClearErrors
+  ExecWait `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -Command "if ((Get-FileHash -LiteralPath $$env:LOCKON_UPDATE_ENGINE -Algorithm SHA256 -ErrorAction Stop).Hash -ieq '0bbdce7e111bf3dcb637b6e9bc785c49f5d3fbe57757d59b5b59d0f7821fdd4e') { exit 0 } else { exit 1 }"` $0
+  ${If} ${Errors}
+    SetErrorLevel 33
+    Abort
+  ${EndIf}
   ${If} $0 != 0
     MessageBox MB_OK|MB_ICONSTOP "Silnik GSM_VAPE.exe nie jest zgodny z aktualizacją. Nie zmieniono programu." /SD IDOK
-    SetErrorLevel 3
+    SetErrorLevel 34
     Abort
   ${EndIf}
 !endif
@@ -122,7 +126,7 @@ Section
   Rename "$INSTDIR\LockOn Pilot.exe" "$INSTDIR\LockOn Pilot.exe.poprzedni"
 !ifdef UPDATE_ONLY
   ${If} ${Errors}
-    SetErrorLevel 2
+    SetErrorLevel 35
     Abort
   ${EndIf}
 !endif

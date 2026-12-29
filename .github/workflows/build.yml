@@ -59,7 +59,9 @@ jobs:
           $newPath = (Resolve-Path new-update/LockOn-Pilot-Setup.exe).Path
           if ((Get-FileHash $newPath -Algorithm SHA256).Hash -ne $metadata.sha256) { throw 'Incorrect update SHA' }
           $new = Start-Process $newPath -ArgumentList '/S','/UPDATE','/SHOW' -PassThru
-          if (!$new.WaitForExit(90000) -or $new.ExitCode -ne 0) { throw 'Update installation failed' }
+          if (!$new.WaitForExit(90000)) { throw 'Update installer timed out' }
+          Write-Host ('Update installer exit code: ' + $new.ExitCode)
+          if ($new.ExitCode -ne 0) { throw ('Update installation failed with code ' + $new.ExitCode) }
           if ((Get-FileHash $engine -Algorithm SHA256).Hash -ne $oldHash) { throw 'Engine was modified' }
           if ((Get-Item (Join-Path $appDir 'LockOn Pilot.exe')).VersionInfo.FileVersion -notmatch '^6\.2\.0') { throw 'Incorrect installed version' }
           $until = (Get-Date).AddSeconds(30)
@@ -67,3 +69,40 @@ jobs:
           if (!$proc) { throw 'New main window not confirmed; do not publish' }
           Get-Process -Name 'LockOn Pilot' -ErrorAction SilentlyContinue | Stop-Process -Force
           Write-Host 'Update 6.1.1 to 6.2.0 verified; original engine unchanged.'
+  publish:
+    runs-on: ubuntu-latest
+    needs: [build, windows-smoke]
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: aktualizacje
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: LockOn-update-6.2.0
+          path: candidate
+      - name: Opublikuj sprawdzoną aktualizację
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, pathlib, shutil
+          current=json.loads(pathlib.Path('wersja.json').read_text(encoding='utf-8'))
+          version=json.loads(pathlib.Path('candidate/wersja.json').read_text(encoding='utf-8'))
+          b=pathlib.Path('candidate/LockOn-Pilot-Setup.exe').read_bytes()
+          assert b[:2]==b'MZ' and len(b)==version['rozmiar'] and hashlib.sha256(b).hexdigest()==version['sha256']
+          if tuple(map(int,version['wersja'].split('.'))) <= tuple(map(int,current['wersja'].split('.'))):
+              print('This version or a newer one is already published.')
+          else:
+              shutil.copyfile('candidate/LockOn-Pilot-Setup.exe','LockOn-Pilot-Setup.exe')
+              shutil.copyfile('candidate/wersja.json','wersja.json')
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- LockOn-Pilot-Setup.exe wersja.json
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m 'Wersja 6.2.0 – zweryfikowany pakiet aktualizacyjny Telefactory'
+          git push origin HEAD:aktualizacje
