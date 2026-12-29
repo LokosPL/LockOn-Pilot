@@ -26,6 +26,41 @@ class Tests {
     Assert(vr.Sales.Any(x=>x.Phone.Contains("333333333333333 TELEFACTORY")&&x.Payment=="Karta"),"ODS explicit spaces");
     Assert(vr.Sales.Any(x=>x.Phone.Contains("TeLe FaKtOrY")&&x.Payment=="Gotówka"),"ODS line break and span");
     Assert(vr.Sales.Any(x=>x.Imei=="444444444444444"),"Marker adjacent to IMEI");
+    // Two employees with independently placed cash/card section headers.
+    var m=Make("Arkusz1",15,15);Set(m,1,1,"Płatności GOTÓWKĄ nazwa towaru");Set(m,1,8,"Płatności Karta nazwa towaru");
+    Set(m,2,1,"Ala 9-14");Set(m,2,8,"Ala 9-14");Set(m,3,1,"Telefon Telefactor 555555555555555");Set(m,3,2,549m);Set(m,3,8,"Akcesoria");Set(m,3,9,200m);
+    Set(m,4,1,"Ala Serwis");Set(m,4,2,200m);Set(m,4,8,"Telefon 666666666666666 TELEFAKTORY");Set(m,4,9,100m);
+    Set(m,5,1,"Olek 14–19");Set(m,5,8,"Olek akcesoria");Set(m,5,9,51m); // product description does not switch employee
+    Set(m,6,1,"Telefon Telefactory 777777777777777");Set(m,6,2,400m);Set(m,6,8,"Olek 14:00-19:00");
+    Set(m,7,1,"Akcesoria");Set(m,7,3,150m);Set(m,7,8,"Telefon Telefactor 888888888888888");Set(m,7,9,200m);
+    Set(m,8,8,"Akcesoria");Set(m,8,10,50m);Set(m,10,1,"Suma");Set(m,10,2,1149m);Set(m,10,3,150m);Set(m,10,8,"Suma");Set(m,10,9,551m);Set(m,10,10,50m);
+    Set(m,11,1,"w kasie było");Set(m,11,2,9999m);Set(m,12,8,"UTARG z calego dnia (gotówka+karta)");Set(m,12,9,1900m);
+    var mf=Path.Combine(dir,"01.12.2026 Punkt Ala Olek.ods");Write(mf,m);
+    var both=TfCalc.ScanAll(mf,payroll.People);Assert(both.Count==2&&both.All(q=>q.Shared),"Shared shift recognition");
+    var ala=both.Single(q=>q.Employee=="Ala");var olek=both.Single(q=>q.Employee=="Olek");
+    Assert(ala.Gross==1100m&&olek.Gross==800m&&ala.Sales.Count==2&&olek.Sales.Count==2,"Separate item totals and employee attribution");
+    Assert(ala.Sales.Any(q=>q.Imei=="666666666666666"&&q.Payment=="Karta")&&olek.Sales.Any(q=>q.Imei=="777777777777777"&&q.Payment=="Gotówka"),"Independent cash/card headings");
+    ala.Sales[0].Cost=459m;ala.Sales[1].Cost=90m;olek.Sales[0].Cost=350m;olek.Sales[1].Cost=100m;
+    // The payroll already excludes a service amount for Ala; never silently double-deduct.
+    var mp=new XElement(p);
+    Action<int,int,object,string> change=(i,j,v,f)=>{At(mp,i,j).RemoveAll();Set(mp,i,j,v,f);};
+    change(3,3,"Ala 1",null);change(3,4,"Olek 2",null);change(3,7,900m,null);change(3,9,27m,"of:=[.G3]*0.03");change(3,11,800m,null);change(3,13,24m,"of:=[.K3]*0.03");
+    change(35,7,900m,"of:=SUM([.G3:.G34])");change(35,9,27m,"of:=SUM([.I3:.I34])");change(35,11,800m,"of:=SUM([.K3:.K34])");change(35,13,24m,"of:=SUM([.M3:.M34])");
+    change(38,2,27m,"of:=[.I35]");change(38,4,24m,"of:=[.M35]");change(38,3,51m,"of:=[.B40]+[.D38]");change(38,9,1700m,"of:=SUM([.G35];[.K35])");change(40,2,27m,"of:=SUM([.B38:.B39])");
+    var mixPay=Path.Combine(dir,"mix-pay.ods");Write(mixPay,mp);var mixPayroll=TfCalc.Payroll(mixPay);
+    var preview=TfCalc.Preview(mixPayroll,both);Assert(preview[0].NeedsChoice&&!preview[0].Corrected.HasValue&&preview[1].Corrected==200m,"Explicit mismatch and automatic correction");
+    Assert(Reject(()=>TfCalc.Export(mixPay,both,Path.Combine(dir,"unconfirmed.ods"),null)),"Unconfirmed mismatch blocks export");
+    ala.Choice=TfChoice.Deduct;ala.ChoicePrevious=900m;var mixOutput=Path.Combine(dir,"mix-out.ods");var mixTotals=TfCalc.Export(mixPay,both,mixOutput,null);
+    Assert(mixTotals["Ala"]==10m&&mixTotals["Olek"]==15m,"Separate commissions");
+    var mt=TfCalc.Read(mixOutput).Descendants(T+"table").First();
+    Assert((decimal)At(mt,3,7).Attribute(O+"value")==251m&&(decimal)At(mt,3,11).Attribute(O+"value")==200m,"Corrected individual payroll turnover");
+    Assert((decimal)At(mt,38,2).Attribute(O+"value")==17.53m&&(decimal)At(mt,38,4).Attribute(O+"value")==21m,"Separate payouts");
+    ala.Choice=TfChoice.AlreadyAdjusted;var already=Path.Combine(dir,"already.ods");TfCalc.Export(mixPay,both,already,null);
+    Assert((decimal)At(TfCalc.Read(already).Descendants(T+"table").First(),3,7).Attribute(O+"value")==900m,"Keep already manually adjusted turnover");
+    ala.ChoicePrevious=901m;Assert(!TfCalc.Preview(mixPayroll,both)[0].Corrected.HasValue,"Stale decision rejected");
+    var broken=new XElement(m);At(broken,2,8).RemoveAll();var bad=Path.Combine(dir,"03.12.2026 Punkt Ala Olek.ods");Write(bad,broken);
+    Assert(Reject(()=>TfCalc.ScanAll(bad,payroll.People)),"Missing section never guesses employee");
     Console.WriteLine("Telefactory integration tests passed.");
   }finally{Directory.Delete(dir,true);}}
 }
+

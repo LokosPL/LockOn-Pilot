@@ -1,18 +1,18 @@
 using System; using System.Collections.Generic; using System.Diagnostics; using System.Drawing; using System.Globalization; using System.IO; using System.Linq; using System.Net.Http; using System.Net.NetworkInformation; using System.Reflection; using System.Runtime.InteropServices; using System.Threading.Tasks; using System.Windows.Forms; using GsmVapePortable; using Microsoft.Win32; using Timer = System.Windows.Forms.Timer;
 namespace LockOn5 {
   class Shell {
-    public readonly Host H; public readonly Settings Cfg = Settings.Load(); readonly MainWindow w; readonly Control pages; readonly List<Control> views; readonly List<Button> nav;
+    public readonly Host H; public readonly Settings Cfg = Settings.Load(); readonly MainWindow w; readonly Control pages; readonly List<Control> views; readonly List<Button> nav; readonly TelefactoryPage telefactory;
     readonly Label title = Ui.Lbl("", 22, true), subtitle = Ui.Lbl("", 10, false, true), session = Ui.Lbl("", 10, false, true), watchInfo = Ui.Lbl("", 9, false, true), updateInfo = Ui.Lbl("", 9.5f, false, true);
     readonly Canvas split = new Canvas(), sessionBar = new Canvas(); readonly Timer fast = new Timer { Interval = 1000 }, auto = new Timer { Interval = 20000 };
-    Workbook shown; Dictionary<string, Sale> byAddress = new Dictionary<string, Sale>(); int retries; DateTime nextRetry = DateTime.MaxValue; bool working; static readonly int[] Order = { 0, 2, 1 }; readonly Dictionary<string, long> sizes = new Dictionary<string, long>();
-    static readonly string[,] Titles = { { "Arkusze pod kontrolą", "Automatyczny odbiór, podział i kopia gotowa do importu" }, { "Ustawienia", "Konto Google, raporty, powiadomienia i program w jednym miejscu" }, { "Historia", "Zapisane kopie i dziennik działania" }, { "Ustawienia", "Konto Google, raporty, powiadomienia i program w jednym miejscu" } };
-    static readonly string[] Names = { "Pulpit", "Ustawienia", "Historia", "" }, Icons = { "home", "gear", "clock", "gear" };
+    Workbook shown; Dictionary<string, Sale> byAddress = new Dictionary<string, Sale>(); int retries; DateTime nextRetry = DateTime.MaxValue; bool working; static readonly int[] Order = { 0, 2, 1, 4 }; readonly Dictionary<string, long> sizes = new Dictionary<string, long>();
+    static readonly string[,] Titles = { { "Arkusze pod kontrolą", "Automatyczny odbiór, podział i kopia gotowa do importu" }, { "Ustawienia", "Konto Google, raporty, powiadomienia i program w jednym miejscu" }, { "Historia", "Zapisane kopie i dziennik działania" }, { "Ustawienia", "Konto Google, raporty, powiadomienia i program w jednym miejscu" }, { "Rozliczenia Telefactory", "Import zestawień, wspólne zmiany i prowizje od telefonów" } };
+    static readonly string[] Names = { "Pulpit", "Ustawienia", "Historia", "", "Telefactory" }, Icons = { "home", "gear", "clock", "gear", "list" };
 
     public Shell(MainWindow window) {
       w = window; H = new Host(w); Ui.Dark = Cfg.Dark; w.PerformAutoScale(); w.AutoScaleMode = AutoScaleMode.None; using (var g = Graphics.FromHwnd(IntPtr.Zero)) Ui.K = g.DpiX / 96f;
       w.SuspendLayout(); pages = H.F<Control>("pages"); views = H.F<List<Control>>("pageViews"); nav = H.F<List<Button>>("navigation");
       Control openFolder = H.Find("Otwórz folder na Pulpicie"), saveFilter = H.Find("Zapisz filtr"), openFile = H.Find("Otwórz wybrany plik"), testNote = H.Find("Test powiadomienia"), old = w.Controls[0]; var logo = Host.All(w).OfType<PictureBox>().First();
-      var jump = new Panel { BackColor = Color.Transparent }; var fresh = new Control[] { Dashboard(), SettingsPage((Button)saveFilter, (Button)testNote), History((Button)openFile), jump }; OneChannel((Button)testNote);
+      telefactory = new TelefactoryPage(); var jump = new Panel { BackColor = Color.Transparent }; var fresh = new Control[] { Dashboard(), SettingsPage((Button)saveFilter, (Button)testNote), History((Button)openFile), jump, telefactory }; OneChannel((Button)testNote);
       pages.Parent.Controls.Remove(pages); pages.Controls.Clear(); views.Clear(); nav.Clear();
       foreach (var v in fresh) { v.Dock = DockStyle.Fill; v.Visible = false; pages.Controls.Add(v); views.Add(v); }
       // Oryginał otwiera stronę 1 (Google) i 3 (automatyzacja). Obie prowadzą teraz do Ustawień.
@@ -26,9 +26,9 @@ namespace LockOn5 {
       main.At(head, 0, 0); main.At(Banner(), 0, 1); pages.Dock = DockStyle.Fill; pages.Margin = new Padding(0); main.At(pages, 0, 2); main.At(Ui.Style(H.F<Label>("status"), 9.5f, false, true), 0, 3); root.At(main, 1, 0);
       Ui.Themed(() => { w.BackColor = root.BackColor = main.BackColor = pages.BackColor = Ui.Bg; }); w.Controls.Add(root);
       var area = Screen.PrimaryScreen.WorkingArea; w.MinimumSize = new Size(Math.Min(Ui.S(1120), area.Width), Math.Min(Ui.S(720), area.Height)); w.Size = new Size(Math.Min(Ui.S(1340), area.Width), Math.Min(Ui.S(880), area.Height)); w.StartPosition = FormStartPosition.CenterScreen; w.Text = "LockOn Pilot — Arkusze GSM / VAPE"; w.Icon = Brand.AppIcon; var tray = H.F<NotifyIcon>("tray"); tray.Icon = Brand.AppIcon; tray.Text = "LockOn Pilot"; w.KeyPreview = true;
-      w.KeyDown += (s, e) => { if (e.Control && e.KeyCode >= Keys.D1 && e.KeyCode <= Keys.D3) { Go(Order[e.KeyCode - Keys.D1]); e.Handled = true; } };
+      w.KeyDown += (s, e) => { if (e.Control && e.KeyCode >= Keys.D1 && e.KeyCode <= Keys.D4) { Go(Order[e.KeyCode - Keys.D1]); e.Handled = true; } };
       Ui.Buffer(w); w.ResumeLayout(true); Go(0);
-      w.FormClosing += (s, e) => { if (!e.Cancel || e.CloseReason != CloseReason.UserClosing || w.Visible) return; reminded = DateTime.UtcNow; if (Cfg.XExits) w.BeginInvoke((Action)Exit); };
+      w.FormClosing += (s, e) => { if (telefactory.IsBusy) { e.Cancel = true; return; } if (!e.Cancel && telefactory.HasPending && MessageBox.Show(w, "Rozliczenia Telefactory mają niezapisane zmiany. Zakończyć bez zapisu?", "LockOn Pilot", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) { e.Cancel = true; return; } if (!e.Cancel || e.CloseReason != CloseReason.UserClosing || w.Visible) return; reminded = DateTime.UtcNow; if (Cfg.XExits) w.BeginInvoke((Action)Exit); };
       if (Cfg.LastVersion != Updater.Current.ToString()) { if (Cfg.LastVersion != "") { H.Log("Zaktualizowano program do wersji " + Updater.Current + "."); var notes = Notes(Cfg.NewNotes); var once = new Timer { Interval = 4000 }; once.Tick += (s2, e2) => { once.Stop(); once.Dispose(); Popup.Open("Wersja " + Updater.Current, notes == "" ? "Program został zaktualizowany." : notes, 0, null, ShowMain, null, "ZAKTUALIZOWANO", "Otwórz program"); }; once.Start(); } Cfg.NewNotes = ""; Cfg.LastVersion = Updater.Current.ToString(); Cfg.UpdateTried = ""; Cfg.UpdateTries = 0; Cfg.Save(); }
       fast.Tick += (s, e) => Refresh(); fast.Start(); auto.Tick += async (s, e) => { await Guard(Automate); if (Cfg.AutoUpdate && DateTime.UtcNow >= nextUpdate) await Update(false); }; auto.Start(); Refresh();
       NetworkChange.NetworkAvailabilityChanged += (s, e) => { if (e.IsAvailable) Soon(); }; SystemEvents.PowerModeChanged += (s, e) => { if (e.Mode == PowerModes.Resume) Soon(); };
@@ -36,15 +36,15 @@ namespace LockOn5 {
     void Exit() { typeof(MainWindow).GetField("exitRequested", BindingFlags.NonPublic | BindingFlags.Instance).SetValue(w, true); w.Close(); if (!w.IsDisposed) typeof(MainWindow).GetField("exitRequested", BindingFlags.NonPublic | BindingFlags.Instance).SetValue(w, false); }
     // ---------- Aktualizacje ----------
     DateTime nextUpdate = DateTime.UtcNow.AddSeconds(20); static string Notes(string body) { return string.Join(" ", (body ?? "").Split('\n').Select(x => x.Trim().TrimStart('-', '*', '#', ' ')).Where(x => x != "" && x.IndexOf("[pilne]", StringComparison.OrdinalIgnoreCase) < 0).Take(3)); } bool updating; public Updater Upd = new Updater(); public Action<string, bool> RunSetup = Updater.Run; public Func<bool> IsInstalled = () => Updater.Installed;
-    bool Quiet { get { return H.Idle && !working && !H.F<bool>("dirty") && (!Popup.IsOpen || Popup.OnlyUpdate) && Application.OpenForms.Cast<Form>().All(f => !f.Visible || f == w || f is Popup) && (!w.Visible || w.WindowState == FormWindowState.Minimized); } }
+    bool Quiet { get { return !telefactory.HasPending && !telefactory.Editing && H.Idle && !working && !H.F<bool>("dirty") && (!Popup.IsOpen || Popup.OnlyUpdate) && Application.OpenForms.Cast<Form>().All(f => !f.Visible || f == w || f is Popup) && (!w.Visible || w.WindowState == FormWindowState.Minimized); } }
     public async Task Update(bool manual) {
-      if (updating) return; updating = true; nextUpdate = DateTime.UtcNow.AddHours(3);
+      if (updating) return; if (telefactory.HasPending || telefactory.Editing) { if (manual) updateInfo.Text = "Zapisz albo wyczyść rozliczenia Telefactory przed aktualizacją."; return; } updating = true; nextUpdate = DateTime.UtcNow.AddHours(3);
       try {
         if (manual) updateInfo.Text = "Sprawdzam…"; var rel = await Upd.Latest(); if (rel == null) { updateInfo.Text = "Nie opublikowano jeszcze żadnej aktualizacji."; return; }
         if (rel.Version <= Updater.Current) { updateInfo.Text = "Masz najnowszą wersję: " + Updater.Current + "."; return; }
         if (!IsInstalled()) { updateInfo.Text = "Jest wersja " + rel.Version + ". Aktualizacje działają po instalacji z LockOn-Pilot-Setup.exe."; return; }
         if (!manual && Cfg.UpdateTried == rel.Version.ToString() && Cfg.UpdateTries >= 2) { updateInfo.Text = "Wersja " + rel.Version + " nie zainstalowała się automatycznie. Kliknij „Sprawdź aktualizacje”."; return; }
-        updateInfo.Text = "Pobieram wersję " + rel.Version + "…"; var setup = await Upd.Download(rel);
+        updateInfo.Text = "Pobieram wersję " + rel.Version + "…"; var setup = await Upd.Download(rel); if (telefactory.HasPending || telefactory.Editing) { updateInfo.Text = "Zapisz albo wyczyść rozliczenia Telefactory przed aktualizacją."; return; }
         if (manual) { if (!H.Idle || H.F<bool>("dirty")) { updateInfo.Text = "Najpierw zapisz otwarte zmiany."; return; } if (MessageBox.Show(w, "Wersja " + rel.Version + " jest gotowa. Program zamknie się na chwilę i uruchomi ponownie. Zainstalować teraz?", "LockOn Pilot", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) { updateInfo.Text = "Wersja " + rel.Version + " czeka na instalację."; return; } }
         else if (!Quiet && !(rel.Urgent && H.Idle && !H.F<bool>("dirty") && IdleSeconds() > 600)) {
           updateInfo.Text = "Wersja " + rel.Version + " zainstaluje się, gdy schowasz program."; nextUpdate = DateTime.UtcNow.AddSeconds(30);
@@ -54,17 +54,23 @@ namespace LockOn5 {
       } catch (Exception x) { updateInfo.Text = "Nie udało się sprawdzić aktualizacji: " + x.Message; if (!(x is HttpRequestException) && !(x is TaskCanceledException)) H.Log("Aktualizacja: " + x.Message); nextUpdate = DateTime.UtcNow.AddMinutes(30); } finally { updating = false; }
     }
     void Soon() { if (Cfg.Retry) { retries = 0; nextRetry = DateTime.UtcNow.AddSeconds(15); } }
-    public void Go(int i) { Ui.Batch(w, () => { selfNav = true; try { H.Call("Navigate", i); } finally { selfNav = false; } Titled(); }); }
-    void Titled() { int i = views.FindIndex(v => IsOn(v)); if (i < 0) return; if (title.Text != Titles[i, 0]) { title.Text = Titles[i, 0]; subtitle.Text = Titles[i, 1]; foreach (var b in nav) b.Invalidate(); } }
+    public void Go(int i) { Ui.Batch(w, () => { selfNav = true; try {
+        if (i == 4) {
+          H.Call("Navigate", 0);
+          foreach(var v in views) v.Visible=ReferenceEquals(v,telefactory);
+          foreach(var b in nav) b.BackColor=ReferenceEquals(b,nav[4])?Ui.Accent:Ui.Side;
+          telefactory.BringToFront(); if(w.Visible&&!telefactory.Visible)throw new InvalidOperationException("Nie udało się otworzyć zakładki Telefactory.");
+        } else { telefactory.Visible=false; H.Call("Navigate", i); nav[4].BackColor=Ui.Side; }
+      } finally { selfNav = false; } Titled(); }); }
+    void Titled() { int i = views.FindIndex(v => IsOn(v)); if (i < 0) return; var caption = i == 4 ? "LockOn Pilot — Rozliczenia Telefactory" : "LockOn Pilot — Arkusze GSM / VAPE"; if(w.Text!=caption)w.Text=caption; if (title.Text != Titles[i, 0]) { title.Text = Titles[i, 0]; subtitle.Text = Titles[i, 1]; foreach (var b in nav) b.Invalidate(); } }
     bool IsOn(Control v) { return nav[views.IndexOf(v)].BackColor.ToArgb() == Ui.Accent.ToArgb(); }
 
     Control Side(PictureBox logo) {
       var side = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0) }; Ui.Themed(() => side.BackColor = Ui.Side); var t = Ui.Table("100%", "96 28 46 46 46 46 100% 46 56"); t.Padding = new Padding(Ui.S(14), Ui.S(14), Ui.S(14), Ui.S(12)); side.Controls.Add(t);
       var mark = new Canvas { Margin = new Padding(Ui.S(8), Ui.S(10), 0, Ui.S(14)) }; mark.Draw = (g, r) => Brand.Draw(g, r, true); t.At(mark, 0, 0);
       var cap = new Label { Text = "ARKUSZE GSM + VAPE", Dock = DockStyle.Fill, Font = Ui.F(8, true), ForeColor = Color.FromArgb(139, 143, 156), TextAlign = ContentAlignment.MiddleLeft, Margin = new Padding(Ui.S(10), 0, 0, 0) }; t.At(cap, 0, 1);
-      var made = new Button[4];
-      for (int i = 0; i < 4; i++) { int n = i; made[i] = new Button { Text = Names[i], Font = Ui.F(10.5f), Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, Ui.S(5)), BackColor = Color.FromArgb(28, 29, 35) }; Ui.Skin(made[i], Kind.Nav, Icons[i]); made[i].Click += (s, e) => Go(n); if (i < 3) t.At(made[i], 0, 2 + Array.IndexOf(Order, i)); nav.Add(made[i]); }
-      var tele = Ui.Btn("Telefactory", Kind.Nav, () => { using (var d = new TelefactoryWindow()) d.ShowDialog(w); }, "list"); t.At(tele, 0, 5);
+      var made = new Button[5];
+      for (int i = 0; i < 5; i++) { int n = i; made[i] = new Button { Text = Names[i], Font = Ui.F(10.5f), Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, Ui.S(5)), BackColor = Color.FromArgb(28, 29, 35) }; Ui.Skin(made[i], Kind.Nav, Icons[i]); made[i].Click += (s, e) => Go(n); if (i != 3) t.At(made[i], 0, 2 + Array.IndexOf(Order, i)); nav.Add(made[i]); }
       Button th = null; th = new Button { Text = Cfg.Dark ? "Jasny motyw" : "Ciemny motyw", Font = Ui.F(9.5f), Dock = DockStyle.Fill, Margin = new Padding(0) }; themeBtn = th; th.Click += (s, e) => ToggleTheme(); Ui.Skin(th, Kind.Nav, "moon"); t.At(th, 0, 7);
       sideStatus = new Canvas { Margin = new Padding(0, Ui.S(6), 0, 0) }; sideStatus.Draw = (g, r) => { bool on = H.Google.Connected && !H.Google.NeedsLogin; Ui.Fill(g, new RectangleF(0, 0, r.Width - 1, r.Height - 1), Ui.S(12), Color.FromArgb(26, 27, 33), Color.FromArgb(44, 46, 56)); using (var b = new SolidBrush(on ? Ui.Ok : Ui.Warn)) g.FillEllipse(b, Ui.S(12), Ui.S(13), Ui.S(8), Ui.S(8));
         using (var f = Ui.F(9, true)) TextRenderer.DrawText(g, on ? "Google połączone" : "Google niepołączone", f, new Point(Ui.S(26), Ui.S(8)), Color.FromArgb(226, 228, 235)); using (var f = Ui.F(8.5f)) TextRenderer.DrawText(g, "LockOn Pilot " + Updater.Current, f, new Point(Ui.S(26), Ui.S(27)), Color.FromArgb(139, 143, 156)); }; t.At(sideStatus, 0, 8); return side;
@@ -273,3 +279,4 @@ namespace LockOn5 {
     public static void ShowExisting() { typeof(MainWindow).Assembly.GetType("GsmVapePortable.Native").GetMethod("ShowExisting", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static).Invoke(null, null); }
   }
 }
+

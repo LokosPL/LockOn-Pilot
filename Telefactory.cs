@@ -17,7 +17,14 @@ namespace LockOn5 {
   }
   internal sealed class TfReport {
     public string Employee, Source; public DateTime Day; public decimal Gross; public readonly List<TfSale> Sales = new List<TfSale>();
+    // A non-matching payroll amount is never silently overwritten or deducted twice.
+    public TfChoice Choice; public decimal? ChoicePrevious; public bool Shared;
     public decimal Adjusted { get { var n=Gross-Sales.Sum(s=>s.Price); if(n<0) throw new InvalidDataException("Sprzedaż telefonów przekracza utarg: "+Source); return n; } }
+  }
+  internal enum TfChoice { Unspecified, Deduct, AlreadyAdjusted }
+  internal sealed class TfAdjustment {
+    public TfReport Report; public TfPerson Person; public int Row; public decimal Previous; public decimal? Corrected; public bool NeedsChoice;
+    public decimal Phones { get { return Report.Sales.Sum(x=>x.Price); } }
   }
   internal sealed class TfPerson { public string Name; public int Who, Turnover, Bonus, Payout; }
   internal sealed class TfPayroll {
@@ -69,20 +76,93 @@ namespace LockOn5 {
       if(!Text(At(Cells(rr[35]),1)).Equals("Suma",StringComparison.OrdinalIgnoreCase)||!Text(At(Cells(rr[38]),1)).StartsWith("wypłaty",StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Nieobsługiwany układ sum i wypłat.");
       return p;
     }
-    public static TfReport Scan(string path,IEnumerable<TfPerson> people) {
-      string file=Path.GetFileName(path); var name=people.Where(p=>Regex.IsMatch(file,@"(?<!\w)"+Regex.Escape(p.Name)+@"(?!\w)",RegexOptions.IgnoreCase)).ToList(); if(name.Count!=1)throw new InvalidDataException("Nazwa zestawienia musi zawierać dokładnie jedno imię z pliku wypłat: "+file);
-      var r=new TfReport{Employee=name[0].Name,Day=Date(file),Source=file}; var rows=Rows(Sheets(Read(path)).First()); var h=Cells(rows[1]);
+    static bool NameIn(string text,string name) { return Regex.IsMatch(text,@"(?<![\p{L}\p{N}])"+Regex.Escape(name)+@"(?![\p{L}\p{N}])",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant); }
+    static string Section(string text,IEnumerable<TfPerson> people) {
+      // Only a standalone name or a shift heading, never a name embedded in a sale description.
+      const string hour=@"(?:[01]?\d|2[0-4])(?:[:.;]\d{2})?";
+      foreach(var p in people)
+        if(Regex.IsMatch(text,@"^"+Regex.Escape(p.Name)+@"\s*(?:(?:zmiana\s*)?[12]|\(?\s*"+hour+@"\s*[-–—]\s*"+hour+@"\s*\)?)?$",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant))return p.Name;
+      return null;
+    }
+    static decimal[] Amounts(Dictionary<int,XElement> c,int channel) { return (channel==0?new[]{2,3,4,5}:new[]{9,10}).Select(k=>Value(At(c,k))).ToArray(); }
+    static bool Subtotal(string text) { return Regex.IsMatch(text,@"^suma(?:\s|$)",RegexOptions.IgnoreCase); }
+    public static TfReport Scan(string path,IEnumerable<TfPerson> people) { return ScanAll(path,people).Single(); }
+    public static List<TfReport> ScanAll(string path,IEnumerable<TfPerson> people) {
+      string file=Path.GetFileName(path);var staff=people.ToList();var day=Date(file);
+      var names=new HashSet<string>(staff.Where(p=>NameIn(file,p.Name)).Select(p=>p.Name),StringComparer.OrdinalIgnoreCase);
+      var rows=Rows(Sheets(Read(path)).First()); var h=Cells(rows[1]);
       if(Text(At(h,1)).IndexOf("gotówk",StringComparison.OrdinalIgnoreCase)<0||Text(At(h,8)).IndexOf("karta",StringComparison.OrdinalIgnoreCase)<0)throw new InvalidDataException("Nieobsługiwany układ zestawienia: "+file);
-      decimal? gross=null; bool grossSeen=false;
-      foreach(var kv in rows.Where(k=>k.Key>1).OrderBy(k=>k.Key)) { var c=Cells(kv.Value); var desc=Text(At(c,8)); if(Regex.IsMatch(desc,@"utarg\s+z\s+ca[łl]ego\s+dnia",RegexOptions.IgnoreCase)) { if(grossSeen)throw new InvalidDataException("Dwa dzienne utargi: "+file); grossSeen=true; gross=Num(At(c,9)); }
-        for(int j=0;j<2;j++) { int col=j==0?1:8; string text=Text(At(c,col)); // Scan every item row, even if a subtotal appeared earlier in either channel.
-          if(!IsMarked(text))continue;
-          decimal price=Value(At(c,col+1)); if(price<=0||price!=Round(price))throw new InvalidDataException("Brak poprawnej ceny sprzedaży (wiersz "+kv.Key+"): "+file);
-          if((j==0&&new[]{3,4,5}.Any(k=>Value(At(c,k))!=0))||(j==1&&Value(At(c,10))!=0))throw new InvalidDataException("Dodatkowe kwoty w wierszu telefonu – sprawdź ręcznie: "+text);
-          r.Sales.Add(new TfSale{Phone=text,Day=r.Day,Employee=r.Employee,Payment=j==0?"Gotówka":"Karta",Price=price,Source=file});
+      var data=rows.Where(k=>k.Key>1).OrderBy(k=>k.Key).Select(k=>new {Row=k.Key,Cells=Cells(k.Value)}).ToList();
+      decimal? gross=null;int grossRow=0;int[] end={0,0};var headers=new Dictionary<int,string>[2]{new Dictionary<int,string>(),new Dictionary<int,string>()};
+      foreach(var k in data) {
+        var c=k.Cells;var desc=Text(At(c,8));
+        if(Regex.IsMatch(desc,@"utarg\s+z\s+ca[łl]ego\s+dnia",RegexOptions.IgnoreCase)) {
+          if(grossRow!=0)throw new InvalidDataException("Dwa dzienne utargi: "+file);
+          grossRow=k.Row;gross=Num(At(c,9));
+        }
+        for(int j=0;j<2;j++) {
+          int col=j==0?1:8;var label=Text(At(c,col));var who=Section(label,staff);
+          if(who!=null&&Amounts(c,j).All(x=>x==0m)){headers[j][k.Row]=who;names.Add(who);}
+          // Final monetary subtotal delimits the item block; a plain separator "Suma" does not.
+          if(label.Equals("suma",StringComparison.OrdinalIgnoreCase)&&Amounts(c,j).Any(x=>x!=0m))end[j]=k.Row;
         }
       }
-      if(!gross.HasValue||gross<0||gross.Value!=Round(gross.Value))throw new InvalidDataException("Brak poprawnego utargu całego dnia: "+file); r.Gross=gross.Value; var checkedAmount=r.Adjusted; return r;
+      if(!gross.HasValue||gross<0||gross.Value!=Round(gross.Value))throw new InvalidDataException("Brak poprawnego utargu całego dnia: "+file);
+      if(names.Count==0)throw new InvalidDataException("Brak imienia pracownika w nazwie lub nagłówku zmiany: "+file);
+      bool shared=names.Count>1;
+      var reports=staff.Where(p=>names.Contains(p.Name)).Select(p=>new TfReport{Employee=p.Name,Day=day,Source=file,Shared=shared}).ToList();
+      var byName=reports.ToDictionary(r=>r.Employee,StringComparer.OrdinalIgnoreCase);
+      string[] active={shared?null:reports[0].Employee,shared?null:reports[0].Employee};
+      foreach(var k in data) {
+        for(int j=0;j<2;j++) {
+          int col=j==0?1:8;var c=k.Cells;string label=Text(At(c,col)),who;
+          if(headers[j].TryGetValue(k.Row,out who)){active[j]=who;continue;}
+          bool marked=IsMarked(label);
+          bool itemBlock=k.Row<(end[j]>0?end[j]:grossRow)&&!Subtotal(label);
+          if(!marked&&(!shared||!itemBlock))continue;
+          if(label==""&&!marked)continue;
+          var a=Amounts(c,j);decimal value=a[0]+a[1]+(j==0?(a[2]+a[3])*4.2m:0m);
+          if(!marked&&value==0m)continue;
+          if(active[j]==null)throw new InvalidDataException("Wspólna zmiana: brak nagłówka pracownika ("+(j==0?"gotówka":"karta")+", wiersz "+k.Row+") w "+file+". Dodaj np. imię i godziny zmiany przed sprzedażą.");
+          var r=byName[active[j]];
+          if(shared)r.Gross+=value;
+          if(!marked)continue;
+          decimal price=a[0];if(price<=0||price!=Round(price))throw new InvalidDataException("Brak poprawnej ceny sprzedaży (wiersz "+k.Row+"): "+file);
+          if(a.Skip(1).Any(x=>x!=0))throw new InvalidDataException("Dodatkowe kwoty w wierszu telefonu – sprawdź ręcznie: "+label);
+          r.Sales.Add(new TfSale{Phone=label,Day=day,Employee=r.Employee,Payment=j==0?"Gotówka":"Karta",Price=price,Source=file});
+        }
+      }
+      if(!shared)reports[0].Gross=gross.Value;
+      else {
+        foreach(var r in reports)r.Gross=Round(r.Gross);
+        if(reports.Sum(x=>x.Gross)!=gross.Value)throw new InvalidDataException("Wspólna zmiana: suma sekcji pracowników ("+reports.Sum(x=>x.Gross).ToString("0.00",Inv)+") nie zgadza się z utargiem dnia ("+gross.Value.ToString("0.00",Inv)+"). Sprawdź nagłówki i kwoty: "+file);
+      }
+      foreach(var r in reports){var checkedAmount=r.Adjusted;}
+      return reports;
+    }
+    public static List<TfAdjustment> Preview(TfPayroll p,IList<TfReport> reports) {
+      var rr=Rows(p.Table,72);var result=new List<TfAdjustment>();var unique=new HashSet<string>();
+      foreach(var r in reports) {
+        if(!unique.Add(r.Day.ToString("yyyy-MM-dd")+"|"+r.Employee))throw new InvalidDataException("Powtórzony dzień i pracownik: "+r.Source);
+        var per=p.People.SingleOrDefault(q=>q.Name.Equals(r.Employee,StringComparison.OrdinalIgnoreCase));int i;
+        if(per==null||!p.Days.TryGetValue(r.Day,out i))throw new InvalidDataException("Nie znaleziono daty lub pracownika: "+r.Source);
+        var row=Cells(rr[i]);var who=Text(At(row,per.Who));var turn=At(row,per.Turnover);var bonus=At(row,per.Bonus);
+        decimal prev=Value(turn);var x=new TfAdjustment{Report=r,Person=per,Row=i,Previous=prev};result.Add(x);
+        if(r.Sales.Count==0){x.Corrected=prev;continue;}
+        if(!Regex.IsMatch(who,"^"+Regex.Escape(per.Name)+@"(?:\s|$)",RegexOptions.IgnoreCase))throw new InvalidDataException("Pracownik nie jest przypisany do dnia w wypłatach: "+r.Employee+" / "+r.Source);
+        if(Formula(turn)!=""||Formula(bonus)=="")throw new InvalidDataException("Nieoczekiwany układ formuł premii.");
+        if(prev<0||prev!=Round(prev))throw new InvalidDataException("Niepoprawny utarg w wypłatach: "+r.Source);
+        if(prev==0||prev==r.Adjusted)x.Corrected=prev;
+        else if(prev==r.Gross)x.Corrected=r.Adjusted;
+        else {
+          x.NeedsChoice=true;
+          if(r.ChoicePrevious==prev) {
+            if(r.Choice==TfChoice.AlreadyAdjusted)x.Corrected=prev;
+            else if(r.Choice==TfChoice.Deduct&&prev>=x.Phones)x.Corrected=prev-x.Phones;
+          }
+        }
+      }
+      return result;
     }
     static XElement Split(XElement e,string attr,int index) { int n=Repeated(e,attr); if(n==1)return e; if(index>0){var prior=new XElement(e);prior.SetAttributeValue(T+attr,index);e.AddBeforeSelf(prior);} if(n-index-1>0){var next=new XElement(e);next.SetAttributeValue(T+attr,n-index-1);e.AddAfterSelf(next);} e.SetAttributeValue(T+attr,null);return e; }
     static XElement Select(IEnumerable<XElement> items,string attr,int index) { long pos=1; foreach(var e in items.ToList()){int n=Repeated(e,attr);if(pos<=index&&index<pos+n)return Split(e,attr,(int)(index-pos));pos+=n;} throw new InvalidDataException("Brak komórki/wiersza w szablonie."); }
@@ -97,17 +177,15 @@ namespace LockOn5 {
     public static Dictionary<string,decimal> Export(string input,IList<TfReport> reports,string output,decimal? threshold) {
       var p=Payroll(input);var t=p.Table;var rr=Rows(t,72); if(Sheets(p.Doc).Any(s=>(string)s.Attribute(T+"name")=="Telefactory")||Text(At(Cells(rr[41]),1))!="")throw new InvalidDataException("Plik zawiera już rozliczenie lub zajęty wiersz 41 – wybierz oryginał.");
       output=Path.GetFullPath(output);if(string.Equals(output,p.Path,StringComparison.OrdinalIgnoreCase)||!output.EndsWith(".ods",StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Zapisz jako nowy plik ODS.");
-      var unique=new HashSet<string>();var imeis=new HashSet<string>();var sales=new List<TfSale>();var totals=p.People.ToDictionary(q=>q.Name,q=>0m);var diffs=p.People.ToDictionary(q=>q.Name,q=>0m);var bonuses=p.People.ToDictionary(q=>q.Name,q=>0m);
+      var imeis=new HashSet<string>();var sales=new List<TfSale>();var totals=p.People.ToDictionary(q=>q.Name,q=>0m);var diffs=p.People.ToDictionary(q=>q.Name,q=>0m);var bonuses=p.People.ToDictionary(q=>q.Name,q=>0m);
       if(reports.All(r=>r.Sales.Count==0))throw new InvalidDataException("Brak telefonów Telefactory.");
-      foreach(var r in reports.Where(q=>q.Sales.Count>0)) {
-        if(!unique.Add(r.Day.ToString("yyyy-MM-dd")+"|"+r.Employee))throw new InvalidDataException("Powtórzony dzień i pracownik: "+r.Source);
-        var per=p.People.SingleOrDefault(q=>q.Name==r.Employee);int i;if(per==null||!p.Days.TryGetValue(r.Day,out i))throw new InvalidDataException("Nie znaleziono daty lub pracownika: "+r.Source);
-        var who=Text(At(Cells(rr[i]),per.Who));if(!Regex.IsMatch(who,"^"+Regex.Escape(per.Name)+@"(?:\s|$)",RegexOptions.IgnoreCase))throw new InvalidDataException("Pracownik nie jest przypisany do dnia: "+r.Source);
-        var turn=At(Cells(rr[i]),per.Turnover);var bonus=At(Cells(rr[i]),per.Bonus);decimal prev=Value(turn); if(prev!=0m&&prev!=r.Gross&&prev!=r.Adjusted)throw new InvalidDataException("Utarg nie pasuje do raportu ani skorygowanej kwoty: "+r.Source);
-        if(Formula(turn)!=""||Formula(bonus)=="")throw new InvalidDataException("Nieoczekiwany układ formuł premii.");
-        decimal next=prev!=0&&(!threshold.HasValue||r.Adjusted>threshold.Value)?r.Adjusted:0m,newBonus=next*.03m;
+      foreach(var x in Preview(p,reports).Where(q=>q.Report.Sales.Count>0)) {
+        var r=x.Report;var per=x.Person;int i=x.Row;var turn=At(Cells(rr[i]),per.Turnover);var bonus=At(Cells(rr[i]),per.Bonus);decimal prev=x.Previous;
+        if(!x.Corrected.HasValue)throw new InvalidDataException("Wybierz sposób korekty utargu: "+r.Employee+" / "+r.Source);
+        decimal corrected=x.Corrected.Value;
+        decimal next=prev!=0&&(!threshold.HasValue||corrected>threshold.Value)?corrected:0m,newBonus=next*.03m;
         diffs[per.Name]+=next-prev;bonuses[per.Name]+=newBonus-Value(bonus);
-        foreach(var s in r.Sales){if(s.Imei!=""&&!imeis.Add(s.Imei))throw new InvalidDataException("Powtórzony IMEI: "+s.Imei);totals[per.Name]+=s.Commission;sales.Add(s);}
+        foreach(var sale in r.Sales){if(sale.Imei!=""&&!imeis.Add(sale.Imei))throw new InvalidDataException("Powtórzony IMEI: "+sale.Imei);totals[per.Name]+=sale.Commission;sales.Add(sale);}
         var bf=Formula(bonus); if(next!=0||Num(turn).HasValue)Put(Cell(t,i,per.Turnover),next);Put(Cell(t,i,per.Bonus),newBonus,bf);
       }
       var detail=new XElement(T+"table",new XAttribute(T+"name","Telefactory")); t.Parent.Add(detail);detail.Add(new XElement(T+"table-column",new XAttribute(T+"number-columns-repeated",9)));
@@ -120,3 +198,4 @@ namespace LockOn5 {
     }
   }
 }
+

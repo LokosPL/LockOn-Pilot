@@ -1,6 +1,6 @@
 using System; using System.IO; using System.Net; using System.Reflection; using System.Runtime.CompilerServices; using System.Threading; using System.Windows.Forms;
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.7.2")]
-[assembly: AssemblyTitle("LockOn Pilot")] [assembly: AssemblyProduct("LockOn Pilot")] [assembly: AssemblyVersion("6.2.1.0")] [assembly: AssemblyFileVersion("6.2.1.0")]
+[assembly: AssemblyTitle("LockOn Pilot")] [assembly: AssemblyProduct("LockOn Pilot")] [assembly: AssemblyVersion("6.2.2.0")] [assembly: AssemblyFileVersion("6.2.2.0")]
 namespace LockOn5 {
   static class Program {
     public const string EngineHash = "0bbdce7e111bf3dcb637b6e9bc785c49f5d3fbe57757d59b5b59d0f7821fdd4e";
@@ -26,8 +26,9 @@ namespace LockOn5 {
           Box("Stara wersja programu jest jeszcze uruchomiona.\n\nZamknij ją: prawy przycisk myszy na ikonie LockOn obok zegara, potem Zakończ. Następnie uruchom LockOn Pilot ponownie."); return; }
         if (OldWindow()) { Box("Stara wersja LockOn działa w tle.\n\nZamknij ją: prawy przycisk myszy na ikonie LockOn obok zegara, potem Zakończ. Następnie uruchom ten program ponownie."); return; }
         ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
-        var w = new GsmVapePortable.MainWindow(tray); new Shell(w); Application.Run(w); GC.KeepAlive(m);
+        var w = new GsmVapePortable.MainWindow(tray); var shell = new Shell(w); if (Array.IndexOf(args, "--telefactory") >= 0 && !tray) w.Shown += (s, e) => shell.Go(4); Application.Run(w); GC.KeepAlive(m);
       }
     }
   }
 }
+

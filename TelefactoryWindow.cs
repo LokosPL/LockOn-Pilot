@@ -8,37 +8,163 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace LockOn5 {
-  // Owned window of the existing LockOn process, using its current theme and update lifecycle.
-  internal sealed class TelefactoryWindow : Form {
+  // A persistent page of the main window, not a separate form.
+  internal sealed class TelefactoryPage : UserControl {
     TfPayroll pay; readonly List<TfReport> reports=new List<TfReport>(); readonly List<TfSale> sales=new List<TfSale>();
-    readonly Label file=new Label(),summary=new Label(),status=new Label(); readonly DataGridView grid=new DataGridView(); readonly TextBox threshold=new TextBox(); readonly Button select,load,clear,cost,save; bool busy;
+    List<TfAdjustment> plans=new List<TfAdjustment>();
+    readonly Label file=Ui.Lbl("Nie wybrano pliku wypłat.",9,false,true), status=Ui.Lbl("",9,false,true);
+    readonly Label reportCount=Ui.Lbl("0",18,true), phoneCount=Ui.Lbl("0",18,true), commission=Ui.Lbl("0,00 zł",18,true);
+    readonly DataGridView grid=new DataGridView(), correction=new DataGridView(); readonly TextBox threshold=new TextBox();
+    readonly Button select,load,clear,save,phonesTab,correctionTab;
+    readonly Panel content=new Panel{Dock=DockStyle.Fill,BackColor=Color.Transparent}; readonly Label hint=Ui.Lbl("",9,false,true);
+    bool busy,dirty,rebuilding;
+    const string Choose="Wybierz…", Deduct="Odejmij od wypłat", Already="Już odjęto", Automatic="Automatycznie";
     static readonly CultureInfo Pl=CultureInfo.GetCultureInfo("pl-PL");
     static string Zl(decimal n){return n.ToString("N2",Pl)+" zł";}
-    public TelefactoryWindow(){
-      Text="LockOn Pilot — Rozliczenia Telefactory";Icon=Brand.AppIcon; StartPosition=FormStartPosition.CenterParent;AutoScaleMode=AutoScaleMode.None; Font=Ui.F(10);BackColor=Ui.Bg;ForeColor=Ui.Ink;
-      var area=Screen.PrimaryScreen.WorkingArea;Size=new Size(Math.Min(Ui.S(1120),area.Width),Math.Min(Ui.S(720),area.Height));MinimumSize=new Size(Math.Min(Ui.S(820),area.Width),Math.Min(Ui.S(480),area.Height));
-      var root=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(Ui.S(20)),ColumnCount=1,RowCount=7};root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));foreach(var h in new[]{46,34,48,30})root.RowStyles.Add(new RowStyle(SizeType.Absolute,Ui.S(h)));root.RowStyles.Add(new RowStyle(SizeType.Percent,100));root.RowStyles.Add(new RowStyle(SizeType.Absolute,Ui.S(52)));root.RowStyles.Add(new RowStyle(SizeType.Absolute,Ui.S(49)));Controls.Add(root);
-      root.Controls.Add(Label("Rozliczenia Telefactory",20,true),0,0);root.Controls.Add(Label("Import zestawień ODS • ceny zakupu • prowizja 10% • kopia wypłat",10,false,true),0,1);
-      var top=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=4,RowCount=1,Margin=new Padding(0)};foreach(var w in new[]{28,29,21,22})top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,w));root.Controls.Add(top,0,2);
-      select=Ui.Btn("1. Plik wypłat",Kind.Primary,async()=>await Choose(),"file");load=Ui.Btn("2. Dodaj zestawienia",Kind.Secondary,async()=>await Import(),"folder");clear=Ui.Btn("Wyczyść import",Kind.Secondary,Clear);cost=Ui.Btn("3. Cena zakupu",Kind.Secondary,EditCost);top.Controls.Add(select,0,0);top.Controls.Add(load,1,0);top.Controls.Add(clear,2,0);top.Controls.Add(cost,3,0);
-      FormatLabel(file,9,false,true);file.Text="Nie wybrano pliku wypłat.";root.Controls.Add(file,0,3);
-      grid.Dock=DockStyle.Fill;grid.BackgroundColor=Ui.Card;grid.BorderStyle=BorderStyle.None;grid.GridColor=Ui.Line;grid.EnableHeadersVisualStyles=false;grid.ColumnHeadersDefaultCellStyle.BackColor=Ui.Field;grid.ColumnHeadersDefaultCellStyle.ForeColor=Ui.Muted;grid.DefaultCellStyle.BackColor=Ui.Card;grid.DefaultCellStyle.ForeColor=Ui.Ink;grid.DefaultCellStyle.SelectionBackColor=Ui.Dark?Color.FromArgb(58,35,41):Color.FromArgb(253,236,238);grid.DefaultCellStyle.SelectionForeColor=Ui.Ink;grid.RowTemplate.Height=Ui.S(34);grid.ColumnHeadersHeight=Ui.S(38);grid.RowHeadersVisible=false;grid.AllowUserToAddRows=false;grid.AllowUserToDeleteRows=false;grid.ReadOnly=true;grid.MultiSelect=false;grid.SelectionMode=DataGridViewSelectionMode.FullRowSelect;grid.AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.Fill;
-      string[] names={"Data","Pracownik","Telefon / IMEI","Płatność","Sprzedaż","Zakup","Zysk","Prowizja"};int[] weights={85,85,270,80,85,85,85,90};for(int i=0;i<names.Length;i++)grid.Columns.Add(new DataGridViewTextBoxColumn{Name="c"+i,HeaderText=names[i],FillWeight=weights[i],SortMode=DataGridViewColumnSortMode.NotSortable});grid.CellDoubleClick+=(s,e)=>{if(e.RowIndex>=0)EditCost();};root.Controls.Add(grid,0,4);
-      var bar=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=4,RowCount=1,Margin=new Padding(0)};bar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,Ui.S(180)));bar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,Ui.S(100)));bar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));bar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,Ui.S(240)));bar.Controls.Add(Label("Próg utargu 3% (opcjonalny)",9,false,true),0,0);threshold.Dock=DockStyle.Fill;threshold.Margin=new Padding(0,Ui.S(13),Ui.S(8),Ui.S(8));threshold.BackColor=Ui.Field;threshold.ForeColor=Ui.Ink;bar.Controls.Add(threshold,1,0);FormatLabel(summary,10,true);bar.Controls.Add(summary,2,0);save=Ui.Btn("4. Zapisz kopię wypłat",Kind.Primary,async()=>await Save(),"download");bar.Controls.Add(save,3,0);root.Controls.Add(bar,0,5);
-      FormatLabel(status,9,false,true);status.Text="Dwuklik w telefon pozwala wpisać koszt. Oryginały nie będą zmienione.";root.Controls.Add(status,0,6);FormClosing+=(s,e)=>{if(busy){e.Cancel=true;return;}if(sales.Any()&&e.CloseReason==CloseReason.UserClosing&&MessageBox.Show(this,"Zamknąć rozliczenia? Wczytane pozycje i ceny z tej sesji zostaną usunięte.",Text,MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)e.Cancel=true;};RefreshRows();
+    static string Money(decimal n){return n.ToString("N2",Pl);}
+    public bool HasPending { get {return busy||dirty;} }
+    public bool IsBusy { get {return busy;} }
+    public bool Editing { get {return grid.IsCurrentCellInEditMode||correction.IsCurrentCellInEditMode;} }
+    public TelefactoryPage(){
+      Name="TelefactoryPage";AccessibleName="Rozliczenia Telefactory";Dock=DockStyle.Fill;Margin=new Padding(0);BackColor=Color.Transparent;
+      var root=Ui.Table("100%","76 70 42 100% 48 32"); Controls.Add(root);
+      var toolbar=Ui.Table("32% 38% 30%","40 24");
+      select=Ui.Btn("Wybierz plik wypłat",Kind.Secondary,async()=>await ChoosePayroll(),"file");
+      load=Ui.Btn("Dodaj zestawienia",Kind.Primary,async()=>await Import(),"folder");
+      clear=Ui.Btn("Wyczyść import",Kind.Secondary,Clear);clear.Margin=new Padding(0);
+      toolbar.At(select,0,0);toolbar.At(load,1,0);toolbar.At(clear,2,0);toolbar.At(file,0,1,3);
+      var toolbarCard=Ui.CardOf(toolbar,6);toolbarCard.Margin=new Padding(0,0,0,Ui.S(6));root.At(toolbarCard,0,0);
+      var metrics=Ui.Table("32% 32% 36%","100%");
+      Metric(metrics,0,"Zestawienia / zmiany",reportCount);Metric(metrics,1,"Telefony Telefactory",phoneCount);Metric(metrics,2,"Prowizja 10%",commission);
+      root.At(metrics,0,1);
+      var tabs=Ui.Table("150 186 100%","100%");
+      phonesTab=Ui.Btn("Telefony",Kind.Seg,()=>ShowSection(false));
+      correctionTab=Ui.Btn("Korekta utargu",Kind.Seg,()=>ShowSection(true));
+      tabs.At(phonesTab,0,0);tabs.At(correctionTab,1,0);tabs.At(hint,2,0);root.At(tabs,0,2);
+      SetGrid(grid,"Data",72,"Pracownik",80,"Telefon / IMEI",220,"Płatność",70,"Sprzedaż",83,"Zakup (zł)",86,"Zysk",80,"Prowizja",83);
+      grid.AccessibleName="Lista sprzedanych telefonów";grid.Columns[5].ReadOnly=false;
+      grid.Columns[5].ToolTipText="Wpisz cenę zakupu, np. 459,00. Enter zapisuje wartość.";
+      grid.CellValidating+=ValidateCost;grid.CellEndEdit+=EndCost;
+      grid.CellDoubleClick+=(s,e)=>{if(e.RowIndex>=0&&e.ColumnIndex>=0){grid.CurrentCell=grid.Rows[e.RowIndex].Cells[5];grid.BeginEdit(true);}};
+      SetGrid(correction,"Data",72,"Pracownik",80,"Z raportu",92,"Telefony",85,"W wypłatach",92,"Po korekcie*",94,"Sposób rozliczenia",168);
+      correction.AccessibleName="Korekty utargu pracowników";correction.Columns[6].ReadOnly=false;
+      correction.CurrentCellDirtyStateChanged+=(s,e)=>{if(correction.IsCurrentCellDirty)correction.CommitEdit(DataGridViewDataErrorContexts.Commit);};
+      correction.CellValueChanged+=ChangeChoice;
+      correction.DataError+=(s,e)=>{e.ThrowException=false;Tell("Wybierz sposób rozliczenia z listy.");};
+      content.Controls.Add(correction);content.Controls.Add(grid);var tableCard=Ui.CardOf(content,8);tableCard.Margin=new Padding(0,Ui.S(4),0,Ui.S(6));root.At(tableCard,0,3);
+      var bottom=Ui.Table("190 90 100% 220","100%");
+      bottom.At(Ui.Lbl("Próg utargu 3% (opcjonalny)",9,false,true),0,0);bottom.At(Ui.Box(threshold),1,0);
+      bottom.At(Ui.Lbl("* Próg stosowany przy zapisie.",8.5f,false,true),2,0);
+      save=Ui.Btn("Zapisz kopię wypłat",Kind.Primary,async()=>await Save(),"download");save.Margin=new Padding(0);bottom.At(save,3,0);root.At(bottom,0,4);root.At(status,0,5);
+      threshold.TextChanged+=(s,e)=>{if(reports.Count>0)dirty=true;};
+      ShowSection(false);Tell("Wybierz oryginalny plik wypłat, a następnie zestawienia ODS.");RefreshAll();
     }
-    static Label Label(string t,float size,bool bold=false,bool muted=false){var l=new Label{Text=t};FormatLabel(l,size,bold,muted);return l;}
-    static void FormatLabel(Label l,float size,bool bold=false,bool muted=false){l.Dock=DockStyle.Fill;l.Font=Ui.F(size,bold);l.ForeColor=muted?Ui.Muted:Ui.Ink;l.BackColor=Color.Transparent;l.TextAlign=ContentAlignment.MiddleLeft;l.AutoEllipsis=true;l.Margin=new Padding(0);}
-    void Error(Exception e){MessageBox.Show(this,e.Message,Text,MessageBoxButtons.OK,MessageBoxIcon.Warning);}
+    void Metric(TableLayoutPanel t,int col,string caption,Label amount){
+      var x=Ui.Table("100%","22 100%");x.At(Ui.Lbl(caption,9,false,true),0,0);x.At(amount,0,1);
+      var card=Ui.CardOf(x,8);card.Margin=new Padding(0,0,col==2?0:Ui.S(8),Ui.S(6));t.At(card,col,0);
+    }
+    static void SetGrid(DataGridView g,params object[] cols){
+      g.AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.Fill;g.MultiSelect=false;g.ScrollBars=ScrollBars.Both;g.ReadOnly=false;g.EditMode=DataGridViewEditMode.EditOnEnter;
+      Ui.Grid(g);g.SelectionMode=DataGridViewSelectionMode.CellSelect;
+      for(int i=0;i<cols.Length;i+=2)g.Columns.Add(new DataGridViewTextBoxColumn{Name="c"+i/2,HeaderText=(string)cols[i],FillWeight=(int)cols[i+1],MinimumWidth=Ui.S(i==4?70:55),ReadOnly=true,SortMode=DataGridViewColumnSortMode.NotSortable});
+    }
+    void Tell(string text){status.Text=text;status.AccessibleDescription=text;}
+    void ShowSection(bool corrections){
+      if(!grid.EndEdit()||!correction.EndEdit())return;
+      phonesTab.Tag=!corrections;correctionTab.Tag=corrections;phonesTab.Invalidate();correctionTab.Invalidate();
+      grid.Visible=!corrections;correction.Visible=corrections;if(corrections)correction.BringToFront();else grid.BringToFront();
+      hint.Text=corrections?"Potwierdź niejednoznaczne kwoty.":"Uzupełnij kolumnę „Zakup (zł)” bezpośrednio w tabeli.";
+    }
     void Busy(bool b){busy=b;UseWaitCursor=b;RefreshButtons();}
-    void RefreshButtons(){select.Enabled=!busy;load.Enabled=!busy&&pay!=null;clear.Enabled=!busy&&reports.Count>0;cost.Enabled=!busy&&sales.Count>0;save.Enabled=!busy&&pay!=null&&sales.Count>0&&sales.All(s=>s.Cost.HasValue);threshold.Enabled=!busy;grid.Enabled=!busy;}
-    bool ConfirmClear(){return reports.Count==0||MessageBox.Show(this,"Usunąć wczytane zestawienia i wprowadzone ceny z tej sesji?",Text,MessageBoxButtons.YesNo,MessageBoxIcon.Question)==DialogResult.Yes;}
-    void Clear(){if(busy||!ConfirmClear())return;reports.Clear();sales.Clear();RefreshRows();status.Text="Import wyczyszczony.";}
-    async Task Choose(){if(busy||!ConfirmClear())return;using(var d=new OpenFileDialog{Title="Wybierz miesięczny plik wypłat",Filter="OpenDocument Spreadsheet (*.ods)|*.ods"}){if(d.ShowDialog(this)!=DialogResult.OK)return;Busy(true);try{var p=await Task.Run(()=>TfCalc.Payroll(d.FileName));pay=p;reports.Clear();sales.Clear();file.Text=Path.GetFileName(p.Path);status.Text="Wybierz wszystkie dzienne zestawienia z tego miesiąca.";RefreshRows();}catch(Exception e){Error(e);}finally{Busy(false);}}}
-    async Task Import(){if(pay==null||busy)return;using(var d=new OpenFileDialog{Title="Wybierz zestawienia dzienne",Multiselect=true,Filter="OpenDocument Spreadsheet (*.ods)|*.ods"}){if(d.ShowDialog(this)!=DialogResult.OK)return;Busy(true);var errors=new List<string>();int added=0;try{foreach(var path in d.FileNames){try{var r=await Task.Run(()=>TfCalc.Scan(path,pay.People));if(!pay.Days.ContainsKey(r.Day))throw new InvalidDataException("Data spoza miesiąca wypłat.");if(reports.Any(x=>x.Day==r.Day&&x.Employee==r.Employee))throw new InvalidDataException("Zestawienie pracownika z tego dnia zostało już zaimportowane.");reports.Add(r);sales.AddRange(r.Sales);added+=r.Sales.Count;}catch(Exception e){errors.Add(Path.GetFileName(path)+": "+e.Message);}}status.Text="Dodano telefonów: "+added+". "+(errors.Count>0?"Pominięto plików: "+errors.Count:"Uzupełnij ceny zakupu.");RefreshRows();if(errors.Count>0)MessageBox.Show(this,string.Join("\n",errors),"Pominięte pliki",MessageBoxButtons.OK,MessageBoxIcon.Warning);}finally{Busy(false);}}}
-    void RefreshRows(){int old=grid.CurrentCell==null?-1:grid.CurrentCell.RowIndex;grid.Rows.Clear();foreach(var s in sales){grid.Rows.Add(s.Day.ToString("dd.MM.yyyy"),s.Employee,s.Phone,s.Payment,Zl(s.Price),s.Cost.HasValue?Zl(s.Cost.Value):"—",s.Cost.HasValue?Zl(s.Price-s.Cost.Value):"—",s.Cost.HasValue?Zl(s.Commission):"—");}if(old>=0&&old<grid.Rows.Count)grid.CurrentCell=grid.Rows[old].Cells[5];summary.Text="Telefony: "+sales.Count+"  |  Braki: "+sales.Count(s=>!s.Cost.HasValue)+"  |  Prowizja: "+Zl(sales.Where(s=>s.Cost.HasValue).Sum(s=>s.Commission));RefreshButtons();}
-    void EditCost(){if(busy||grid.CurrentCell==null||grid.CurrentCell.RowIndex>=sales.Count)return;var s=sales[grid.CurrentCell.RowIndex];using(var d=new Form{Text="Cena zakupu telefonu",StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false,ClientSize=new Size(Ui.S(460),Ui.S(183)),BackColor=Ui.Bg,ForeColor=Ui.Ink,Font=Ui.F(10)}){var title=Label(s.Phone,11,true);title.SetBounds(Ui.S(14),Ui.S(8),Ui.S(432),Ui.S(43));title.Dock=DockStyle.None;d.Controls.Add(title);var price=Label("Sprzedaż: "+Zl(s.Price)+" • wpisz cenę zakupu w PLN",10);price.Dock=DockStyle.None;price.SetBounds(Ui.S(14),Ui.S(52),Ui.S(432),Ui.S(32));d.Controls.Add(price);var tb=new TextBox{Text=s.Cost.HasValue?s.Cost.Value.ToString(Pl):"",BackColor=Ui.Field,ForeColor=Ui.Ink};tb.SetBounds(Ui.S(14),Ui.S(90),Ui.S(432),Ui.S(28));d.Controls.Add(tb);var ok=Ui.Btn("Zapisz",Kind.Primary,()=>{try{var n=TfCalc.Money(tb.Text);if(n>s.Price)throw new InvalidDataException("Sprzedaż ze stratą wymaga uzgodnienia prowizji.");s.Cost=n;d.DialogResult=DialogResult.OK;}catch(Exception e){MessageBox.Show(d,e.Message,d.Text,MessageBoxButtons.OK,MessageBoxIcon.Warning);}});ok.Dock=DockStyle.None;ok.SetBounds(Ui.S(322),Ui.S(130),Ui.S(124),Ui.S(40));d.Controls.Add(ok);d.AcceptButton=ok;if(d.ShowDialog(this)==DialogResult.OK)RefreshRows();}}
-    async Task Save(){if(busy||pay==null||sales.Count==0||sales.Any(s=>!s.Cost.HasValue))return;decimal? limit=null;try{if(threshold.Text.Trim()!="")limit=TfCalc.Money(threshold.Text);}catch(Exception e){Error(e);return;}if(!limit.HasValue&&MessageBox.Show(this,"Nie podano progu. Program zachowa kwalifikację wynikającą z dotychczas wpisanych utargów. Sprawdź, czy po korekcie nadal przekraczają próg. Kontynuować?",Text,MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
-      using(var d=new SaveFileDialog{Title="Zapisz nową kopię wypłat",Filter="OpenDocument Spreadsheet (*.ods)|*.ods",DefaultExt="ods",AddExtension=true,FileName=Path.GetFileNameWithoutExtension(pay.Path)+" - Telefactory.ods"}){if(d.ShowDialog(this)!=DialogResult.OK)return;if(reports.Any(r=>r.Source.Equals(Path.GetFileName(d.FileName),StringComparison.OrdinalIgnoreCase))){Error(new InvalidDataException("Wybierz inną nazwę niż oryginalne zestawienie."));return;}Busy(true);try{var totals=await Task.Run(()=>TfCalc.Export(pay.Path,reports,d.FileName,limit));status.Text="Zapisano "+Path.GetFileName(d.FileName);MessageBox.Show(this,"Zapisano kopię ODS. Sprawdź wyniki w LibreOffice.\n\n"+string.Join("\n",totals.Select(k=>k.Key+": "+Zl(k.Value))),Text,MessageBoxButtons.OK,MessageBoxIcon.Information);}catch(Exception e){Error(e);}finally{Busy(false);}}}
+    void RefreshButtons(){
+      int missing=plans.Count(x=>!x.Corrected.HasValue);
+      select.Enabled=!busy;load.Enabled=!busy&&pay!=null;clear.Enabled=!busy&&reports.Count>0;
+      save.Enabled=!busy&&pay!=null&&sales.Count>0&&sales.All(s=>s.Cost.HasValue)&&missing==0;
+      threshold.Enabled=!busy;grid.Enabled=!busy;correction.Enabled=!busy;
+      correctionTab.Text=missing>0?"Korekta utargu ("+missing+")":"Korekta utargu";
+    }
+    bool ConfirmClear(){return !dirty||MessageBox.Show(this,"Usunąć wczytane zestawienia i wprowadzone zmiany?", "Rozliczenia Telefactory",MessageBoxButtons.YesNo,MessageBoxIcon.Question)==DialogResult.Yes;}
+    void Clear(){if(busy||!ConfirmClear())return;grid.CancelEdit();correction.CancelEdit();reports.Clear();sales.Clear();plans.Clear();dirty=false;RefreshAll();Tell("Import wyczyszczony.");}
+    async Task ChoosePayroll(){
+      if(busy||!ConfirmClear())return;
+      using(var d=new OpenFileDialog{Title="Wybierz miesięczny plik wypłat",Filter="OpenDocument Spreadsheet (*.ods)|*.ods"}){
+        if(d.ShowDialog(this)!=DialogResult.OK)return;Busy(true);
+        try{var p=await Task.Run(()=>TfCalc.Payroll(d.FileName));pay=p;reports.Clear();sales.Clear();plans.Clear();dirty=false;file.Text=Path.GetFileName(p.Path);RefreshAll();Tell("Wybierz wszystkie dzienne zestawienia z tego miesiąca.");}
+        catch(Exception e){Tell(e.Message);}finally{Busy(false);}
+      }
+    }
+    async Task Import(){
+      if(pay==null||busy||!grid.EndEdit()||!correction.EndEdit())return;
+      using(var d=new OpenFileDialog{Title="Wybierz zestawienia dzienne",Multiselect=true,Filter="OpenDocument Spreadsheet (*.ods)|*.ods"}){
+        if(d.ShowDialog(this)!=DialogResult.OK)return;Busy(true);var errors=new List<string>();int added=0,files=0,shared=0;
+        try{
+          foreach(var path in d.FileNames){
+            try{
+              var batch=await Task.Run(()=>TfCalc.ScanAll(path,pay.People));
+              var preview=await Task.Run(()=>TfCalc.Preview(pay,reports.Concat(batch).ToList()));
+              reports.AddRange(batch);foreach(var r in batch)sales.AddRange(r.Sales);plans=preview;added+=batch.Sum(r=>r.Sales.Count);files++;if(batch.Count>1)shared++;dirty=true;
+            }catch(Exception e){errors.Add(Path.GetFileName(path)+": "+e.Message);}
+          }
+          RefreshAll();int missing=plans.Count(x=>!x.Corrected.HasValue);
+          if(missing>0)ShowSection(true);
+          Tell("Dodano plików: "+files+", wspólnych zmian: "+shared+", telefonów: "+added+". "+(missing>0?"Potwierdź "+missing+" korekt utargu.":"Uzupełnij ceny zakupu.")+(errors.Count>0?" Pominięto: "+errors.Count+".":""));
+          if(errors.Count>0)MessageBox.Show(this,string.Join("\n",errors),"Pominięte pliki",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+        }finally{Busy(false);}
+      }
+    }
+    void RefreshAll(){
+      rebuilding=true;
+      try{
+        grid.Rows.Clear();foreach(var s in sales){int i=grid.Rows.Add(s.Day.ToString("dd.MM.yyyy"),s.Employee,s.Phone,s.Payment,Zl(s.Price),s.Cost.HasValue?Money(s.Cost.Value):"",s.Cost.HasValue?Zl(s.Price-s.Cost.Value):"—",s.Cost.HasValue?Zl(s.Commission):"—");grid.Rows[i].Tag=s;grid.Rows[i].Cells[2].ToolTipText=s.Phone;}
+        correction.Rows.Clear();
+        foreach(var x in plans.OrderBy(x=>x.Report.Day).ThenBy(x=>x.Report.Employee)){
+          var r=x.Report;int i=correction.Rows.Add(r.Day.ToString("dd.MM.yyyy"),r.Employee,Zl(r.Gross),Zl(x.Phones),Zl(x.Previous),x.Corrected.HasValue?Zl(x.Corrected.Value):"—",r.Sales.Count==0?"Brak telefonów":Automatic);
+          var row=correction.Rows[i];row.Tag=x;row.Cells[6].ReadOnly=!x.NeedsChoice;row.Cells[1].ToolTipText=r.Shared?"Wspólna zmiana – osobna sekcja pracownika":"Zmiana pojedyncza";
+          if(x.NeedsChoice){
+            var cell=new DataGridViewComboBoxCell{FlatStyle=FlatStyle.Flat,ReadOnly=false,DisplayStyle=DataGridViewComboBoxDisplayStyle.DropDownButton};
+            cell.Items.Add(Choose);if(x.Previous>=x.Phones)cell.Items.Add(Deduct);cell.Items.Add(Already);row.Cells[6]=cell;
+            cell.Value=x.Corrected.HasValue?(r.Choice==TfChoice.Deduct?Deduct:Already):Choose;
+            cell.ToolTipText="Wypłaty różnią się od pełnego utargu. Wybierz, czy ceny telefonów zostały już odjęte.";
+          }
+        }
+      }finally{rebuilding=false;}RefreshMetrics();
+    }
+    void RefreshMetrics(){
+      reportCount.Text=reports.Select(r=>r.Source).Distinct(StringComparer.OrdinalIgnoreCase).Count()+" / "+reports.Count;
+      phoneCount.Text=sales.Count+"  ·  brak cen: "+sales.Count(s=>!s.Cost.HasValue);
+      commission.Text=Zl(sales.Where(s=>s.Cost.HasValue).Sum(s=>s.Commission));RefreshButtons();
+    }
+    void ValidateCost(object sender,DataGridViewCellValidatingEventArgs e){
+      if(rebuilding||e.RowIndex<0||e.ColumnIndex!=5)return;
+      var row=grid.Rows[e.RowIndex];var s=row.Tag as TfSale;if(s==null)return;
+      var value=Convert.ToString(e.FormattedValue).Trim();decimal? n=null;
+      try{if(value!=""){n=TfCalc.Money(value);if(n.Value>s.Price)throw new InvalidDataException("Cena zakupu przekracza cenę sprzedaży.");}if(n!=s.Cost){s.Cost=n;dirty=true;}row.ErrorText="";}
+      catch(Exception x){row.ErrorText=x.Message;Tell(x.Message);e.Cancel=true;}
+    }
+    void EndCost(object sender,DataGridViewCellEventArgs e){
+      if(rebuilding||e.RowIndex<0||e.ColumnIndex!=5)return;var row=grid.Rows[e.RowIndex];var s=row.Tag as TfSale;if(s==null)return;
+      row.Cells[5].Value=s.Cost.HasValue?Money(s.Cost.Value):"";row.Cells[6].Value=s.Cost.HasValue?Zl(s.Price-s.Cost.Value):"—";row.Cells[7].Value=s.Cost.HasValue?Zl(s.Commission):"—";row.ErrorText="";RefreshMetrics();
+    }
+    void ChangeChoice(object sender,DataGridViewCellEventArgs e){
+      if(rebuilding||e.RowIndex<0||e.ColumnIndex!=6)return;
+      var row=correction.Rows[e.RowIndex];var old=row.Tag as TfAdjustment;if(old==null||!old.NeedsChoice)return;
+      string value=Convert.ToString(row.Cells[6].Value);
+      old.Report.Choice=value==Deduct?TfChoice.Deduct:value==Already?TfChoice.AlreadyAdjusted:TfChoice.Unspecified;
+      old.Report.ChoicePrevious=old.Previous;dirty=true;
+      try{plans=TfCalc.Preview(pay,reports);var x=plans.Single(q=>q.Report==old.Report);row.Tag=x;row.Cells[5].Value=x.Corrected.HasValue?Zl(x.Corrected.Value):"—";RefreshMetrics();
+        Tell(x.Corrected.HasValue?"Zatwierdzono korektę: "+x.Report.Employee+" / "+x.Report.Day.ToString("dd.MM.yyyy")+".":"Wybierz sposób korekty.");}
+      catch(Exception ex){Tell(ex.Message);}
+    }
+    async Task Save(){
+      if(busy||pay==null||sales.Count==0||!grid.EndEdit()||!correction.EndEdit()||sales.Any(s=>!s.Cost.HasValue)||plans.Any(x=>!x.Corrected.HasValue))return;
+      decimal? limit=null;try{if(threshold.Text.Trim()!="")limit=TfCalc.Money(threshold.Text);}catch(Exception e){Tell(e.Message);return;}
+      if(!limit.HasValue&&MessageBox.Show(this,"Nie podano progu. Program zachowa kwalifikację wynikającą z dotychczas wpisanych utargów. Sprawdź, czy po korekcie nadal przekraczają próg. Kontynuować?","Rozliczenia Telefactory",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
+      using(var d=new SaveFileDialog{Title="Zapisz nową kopię wypłat",Filter="OpenDocument Spreadsheet (*.ods)|*.ods",DefaultExt="ods",AddExtension=true,FileName=Path.GetFileNameWithoutExtension(pay.Path)+" - Telefactory.ods"}){
+        if(d.ShowDialog(this)!=DialogResult.OK)return;
+        if(reports.Any(r=>r.Source.Equals(Path.GetFileName(d.FileName),StringComparison.OrdinalIgnoreCase))){Tell("Wybierz inną nazwę niż oryginalne zestawienie.");return;}
+        Busy(true);try{var totals=await Task.Run(()=>TfCalc.Export(pay.Path,reports,d.FileName,limit));dirty=false;Tell("Zapisano "+Path.GetFileName(d.FileName)+". "+string.Join(" • ",totals.Select(k=>k.Key+": "+Zl(k.Value))));}
+        catch(Exception e){Tell(e.Message);}finally{Busy(false);}
+      }
+    }
   }
 }

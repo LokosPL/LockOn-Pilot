@@ -2,14 +2,15 @@
 1 24 "app.manifest"
 32512 ICON "app.ico"
 1 VERSIONINFO
-FILEVERSION 6,2,1,0
-PRODUCTVERSION 6,2,1,0
+FILEVERSION 6,2,2,0
+PRODUCTVERSION 6,2,2,0
 BEGIN
  BLOCK "StringFileInfo" BEGIN BLOCK "041504B0" BEGIN
   VALUE "FileDescription", "LockOn Pilot - Arkusze GSM / VAPE"
   VALUE "ProductName", "LockOn Pilot"
-  VALUE "FileVersion", "6.2.1.0"
-  VALUE "ProductVersion", "6.2.1.0"
+  VALUE "FileVersion", "6.2.2.0"
+  VALUE "ProductVersion", "6.2.2.0"
  END END
  BLOCK "VarFileInfo" BEGIN VALUE "Translation", 0x0415, 1200 END
 END
+

@@ -9,5 +9,6 @@ assert any(m.sha(x)==m.sha(app) for x in items),'Application missing from update
 assert not any(m.sha(x)==m.ENGINE_SHA for x in items),'Legacy engine unexpectedly included'
 assert m.ENGINE_SHA != m.sha(app)
 version=re.search(r'AssemblyVersion\("(\d+\.\d+\.\d+)\.',pathlib.Path('Program.cs').read_text()).group(1)
-meta=dict(wersja=version,sha256=hashlib.sha256(setup).hexdigest(),rozmiar=len(setup),opis='Hotfix Telefactory: wykrywanie Telefactor, Telefaktor, Telefactory i Telefaktory, również po wierszu sumy oraz przy formatowaniu ODS.',pilne=False)
+meta=dict(wersja=version,sha256=hashlib.sha256(setup).hexdigest(),rozmiar=len(setup),opis='Telefactory w głównym oknie: wspólne zmiany, osobne przypisanie telefonów i utargów, potwierdzanie rozbieżności oraz ceny zakupu w tabeli.',pilne=False)
 pathlib.Path('wersja.json').write_text(json.dumps(meta,ensure_ascii=False,indent=2),encoding='utf-8');print('Verified update-only package',version)
+
