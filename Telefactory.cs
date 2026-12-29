@@ -26,7 +26,8 @@ namespace LockOn5 {
   internal static class TfCalc {
     static readonly XNamespace T="urn:oasis:names:tc:opendocument:xmlns:table:1.0", O="urn:oasis:names:tc:opendocument:xmlns:office:1.0", X="urn:oasis:names:tc:opendocument:xmlns:text:1.0";
     static readonly XNamespace CE="urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0";
-    static readonly Regex Mark=new Regex(@"\btelefa[ck]tory\b",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
+    // Accept supplier spelling variants, including markers adjacent to an IMEI.
+    static readonly Regex Mark=new Regex(@"(?<!\p{L})tele[\s\p{Pd}_]*fa[ck]tor(?:y)?(?!\p{L})",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
     static readonly Regex DateMark=new Regex(@"(?<!\d)(\d{1,2})[.\-_](\d{1,2})[.\-_](\d{4})(?!\d)");
     static readonly CultureInfo Inv=CultureInfo.InvariantCulture;
     public static decimal Round(decimal x) { return Math.Round(x,2,MidpointRounding.AwayFromZero); }
@@ -46,7 +47,17 @@ namespace LockOn5 {
     static IEnumerable<XElement> CellNodes(XElement r) { return r.Elements().Where(e=>e.Name==T+"table-cell"||e.Name==T+"covered-table-cell"); }
     static Dictionary<int,XElement> Cells(XElement r) { return Expand(CellNodes(r),"number-columns-repeated",24); }
     static XElement At(Dictionary<int,XElement> d,int i) { XElement e; return d.TryGetValue(i,out e)?e:null; }
-    static string Text(XElement c) { return c==null?"":string.Join(" ",c.Elements(X+"p").Select(e=>e.Value)).Trim(); }
+    // ODS represents some whitespace as elements rather than text nodes.
+    static string ParagraphText(XElement e) {
+      return string.Concat(e.Nodes().Select(n=>{
+        var t=n as XText; if(t!=null)return t.Value;
+        var x=n as XElement; if(x==null)return "";
+        if(x.Name==X+"s"||x.Name==X+"tab"||x.Name==X+"line-break")return " ";
+        return ParagraphText(x);
+      }));
+    }
+    static string Text(XElement c) { return c==null?"":string.Join(" ",c.Elements(X+"p").Select(ParagraphText)).Trim(); }
+    static bool IsMarked(string text) { return Mark.IsMatch(Regex.Replace(text,@"\p{Cf}","")); }
     static decimal? Num(XElement c) { if(c==null)return null; var v=(string)c.Attribute(O+"value"); decimal n; if(v!=null) { if(!decimal.TryParse(v,NumberStyles.Float,Inv,out n)) throw new InvalidDataException("Nieprawidłowa liczba w ODS."); return n; } var s=Text(c); return s==""?(decimal?)null:Money(s); }
     static decimal Value(XElement c) { return Num(c)??0m; }
     static string Formula(XElement c) { return (string)c.Attribute(T+"formula")??""; }
@@ -62,9 +73,10 @@ namespace LockOn5 {
       string file=Path.GetFileName(path); var name=people.Where(p=>Regex.IsMatch(file,@"(?<!\w)"+Regex.Escape(p.Name)+@"(?!\w)",RegexOptions.IgnoreCase)).ToList(); if(name.Count!=1)throw new InvalidDataException("Nazwa zestawienia musi zawierać dokładnie jedno imię z pliku wypłat: "+file);
       var r=new TfReport{Employee=name[0].Name,Day=Date(file),Source=file}; var rows=Rows(Sheets(Read(path)).First()); var h=Cells(rows[1]);
       if(Text(At(h,1)).IndexOf("gotówk",StringComparison.OrdinalIgnoreCase)<0||Text(At(h,8)).IndexOf("karta",StringComparison.OrdinalIgnoreCase)<0)throw new InvalidDataException("Nieobsługiwany układ zestawienia: "+file);
-      bool[] stop={false,false}; decimal? gross=null;
-      foreach(var kv in rows.Where(k=>k.Key>1).OrderBy(k=>k.Key)) { var c=Cells(kv.Value); var desc=Text(At(c,8)); if(Regex.IsMatch(desc,@"utarg\s+z\s+ca[łl]ego\s+dnia",RegexOptions.IgnoreCase)) { if(gross.HasValue)throw new InvalidDataException("Dwa dzienne utargi: "+file); gross=Num(At(c,9)); }
-        for(int j=0;j<2;j++) { int col=j==0?1:8; string text=Text(At(c,col)); if(text.Equals("suma",StringComparison.OrdinalIgnoreCase))stop[j]=true; if(stop[j]||!Mark.IsMatch(text))continue;
+      decimal? gross=null; bool grossSeen=false;
+      foreach(var kv in rows.Where(k=>k.Key>1).OrderBy(k=>k.Key)) { var c=Cells(kv.Value); var desc=Text(At(c,8)); if(Regex.IsMatch(desc,@"utarg\s+z\s+ca[łl]ego\s+dnia",RegexOptions.IgnoreCase)) { if(grossSeen)throw new InvalidDataException("Dwa dzienne utargi: "+file); grossSeen=true; gross=Num(At(c,9)); }
+        for(int j=0;j<2;j++) { int col=j==0?1:8; string text=Text(At(c,col)); // Scan every item row, even if a subtotal appeared earlier in either channel.
+          if(!IsMarked(text))continue;
           decimal price=Value(At(c,col+1)); if(price<=0||price!=Round(price))throw new InvalidDataException("Brak poprawnej ceny sprzedaży (wiersz "+kv.Key+"): "+file);
           if((j==0&&new[]{3,4,5}.Any(k=>Value(At(c,k))!=0))||(j==1&&Value(At(c,10))!=0))throw new InvalidDataException("Dodatkowe kwoty w wierszu telefonu – sprawdź ręcznie: "+text);
           r.Sales.Add(new TfSale{Phone=text,Day=r.Day,Employee=r.Employee,Payment=j==0?"Gotówka":"Karta",Price=price,Source=file});
