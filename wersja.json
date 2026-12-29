@@ -1,7 +1,7 @@
 {
-  "wersja": "6.2.1",
-  "sha256": "fb8966995cad27db8846854709bac39dae489e4a39f3f7ca879d4225c38d870e",
-  "rozmiar": 377034,
-  "opis": "Hotfix Telefactory: wykrywanie Telefactor, Telefaktor, Telefactory i Telefaktory, również po wierszu sumy oraz przy formatowaniu ODS.",
+  "wersja": "6.2.2",
+  "sha256": "d5e787e982d68fe4a4220387a01b69bf7b208af1afd108e15fda0768af7dac4d",
+  "rozmiar": 381430,
+  "opis": "Telefactory w głównym oknie: wspólne zmiany, osobne przypisanie telefonów i utargów, potwierdzanie rozbieżności oraz ceny zakupu w tabeli.",
   "pilne": false
 }
