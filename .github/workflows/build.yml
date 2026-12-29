@@ -1,0 +1,19 @@
+name: Testy LockOn Pilot
+on:
+  push:
+    branches: [main, 'feature/telefactory-rozliczenia']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Zainstaluj Mono
+        run: sudo apt-get update && sudo apt-get install -y mono-devel
+      - name: Test silnika rozliczeń (bez dostępu do danych OAuth)
+        run: |
+          mcs -langversion:7 -sdk:4.7.2 -r:System.Xml.Linq -r:System.IO.Compression -r:System.IO.Compression.FileSystem -out:/tmp/telefactory-tests.exe Telefactory.cs tests/TelefactoryTests.cs
+          mono /tmp/telefactory-tests.exe
