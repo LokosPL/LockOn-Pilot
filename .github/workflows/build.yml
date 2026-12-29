@@ -7,7 +7,7 @@ permissions:
   contents: read
 concurrency:
   group: lockon-pilot-build
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -15,7 +15,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Zainstaluj narzędzia budowania
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mono-devel binutils-mingw-w64-x86-64 gcc nsis
+        run: |
+          sudo timeout 180 apt-get -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o Acquire::Retries=2 update
+          sudo timeout 240 apt-get -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o Acquire::Retries=2 install -y --no-install-recommends mono-devel binutils-mingw-w64-x86-64 gcc nsis
       - name: Test silnika rozliczeń
         run: |
           mcs -langversion:7 -sdk:4.7.2 -r:System.Xml.Linq -r:System.IO.Compression -r:System.IO.Compression.FileSystem -out:/tmp/telefactory-tests.exe Telefactory.cs tests/TelefactoryTests.cs
