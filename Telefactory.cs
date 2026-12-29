@@ -43,7 +43,7 @@ namespace LockOn5 {
     }
     static DateTime Date(string s) { var m=DateMark.Match(s??""); if(!m.Success) throw new InvalidDataException("Brak daty DD.MM.RRRR: "+s); return new DateTime(int.Parse(m.Groups[3].Value),int.Parse(m.Groups[2].Value),int.Parse(m.Groups[1].Value)); }
     public static XDocument Read(string path) {
-      using(var z=ZipFile.OpenRead(path)) { var e=z.GetEntry("content.xml"); if(e==null||e.Length>32*1024*1024) throw new InvalidDataException("Nieprawidłowy lub zbyt duży plik ODS."); using(var input=e.Open()) using(var reader=XmlReader.Create(input,new XmlReaderSettings { DtdProcessing=DtdProcessing.Prohibit,XmlResolver=null,MaxCharactersInDocument=32*1024*1024 })) return XDocument.Load(reader,LoadOptions.PreserveWhitespace); }
+      using(var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete)) using(var z=new ZipArchive(stream,ZipArchiveMode.Read)) { var e=z.GetEntry("content.xml"); if(e==null||e.Length>32*1024*1024) throw new InvalidDataException("Nieprawidłowy lub zbyt duży plik ODS."); using(var input=e.Open()) using(var reader=XmlReader.Create(input,new XmlReaderSettings { DtdProcessing=DtdProcessing.Prohibit,XmlResolver=null,MaxCharactersInDocument=32*1024*1024 })) return XDocument.Load(reader,LoadOptions.PreserveWhitespace); }
     }
     static List<XElement> Sheets(XDocument d) { var x=d.Descendants(O+"spreadsheet").FirstOrDefault(); if(x==null) throw new InvalidDataException("Brak arkuszy ODS."); return x.Elements(T+"table").ToList(); }
     static int Repeated(XElement e,string attr) { int n; return int.TryParse((string)e.Attribute(T+attr),out n)&&n>0?n:1; }
@@ -69,12 +69,37 @@ namespace LockOn5 {
     static decimal Value(XElement c) { return Num(c)??0m; }
     static string Formula(XElement c) { return (string)c.Attribute(T+"formula")??""; }
     public static TfPayroll Payroll(string path) {
-      var d=Read(path); var t=Sheets(d).First(); var p=new TfPayroll {Path=Path.GetFullPath(path),Doc=d,Table=t}; var rr=Rows(t,72); var h=Cells(rr[2]);
-      p.People.Add(new TfPerson{Name=Text(At(h,3)),Who=3,Turnover=7,Bonus=9,Payout=2}); p.People.Add(new TfPerson{Name=Text(At(h,4)),Who=4,Turnover=11,Bonus=13,Payout=4});
-      if(p.People.Any(x=>x.Name==""||!Text(At(h,x.Turnover)).StartsWith("UTARG",StringComparison.OrdinalIgnoreCase))||p.People[0].Name.Equals(p.People[1].Name,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Nieobsługiwany układ wypłat (oczekiwano kolumn G i K).");
-      for(int i=3;i<=34;i++) { var date=Text(At(Cells(rr[i]),1)); if(date!="")p.Days.Add(Date(date),i); }
-      if(!Text(At(Cells(rr[35]),1)).Equals("Suma",StringComparison.OrdinalIgnoreCase)||!Text(At(Cells(rr[38]),1)).StartsWith("wypłaty",StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Nieobsługiwany układ sum i wypłat.");
-      return p;
+      var d=Read(path);
+      // The monthly workbook may have an empty or informational sheet before the payroll.
+      // Only select a uniquely matching existing layout; never guess where to write money.
+      var matches=new List<TfPayroll>();
+      foreach(var t in Sheets(d)){
+        var rr=Rows(t,72);
+        if(!rr.ContainsKey(2)||!rr.ContainsKey(35)||!rr.ContainsKey(38))continue;
+        var h=Cells(rr[2]);
+        var p=new TfPayroll{Path=Path.GetFullPath(path),Doc=d,Table=t};
+        p.People.Add(new TfPerson{Name=Text(At(h,3)),Who=3,Turnover=7,Bonus=9,Payout=2});
+        p.People.Add(new TfPerson{Name=Text(At(h,4)),Who=4,Turnover=11,Bonus=13,Payout=4});
+        if(p.People.Any(x=>x.Name==""||!Text(At(h,x.Turnover)).StartsWith("UTARG",StringComparison.OrdinalIgnoreCase))||p.People[0].Name.Equals(p.People[1].Name,StringComparison.OrdinalIgnoreCase))continue;
+        if(!Text(At(Cells(rr[35]),1)).Equals("Suma",StringComparison.OrdinalIgnoreCase)||!Text(At(Cells(rr[38]),1)).StartsWith("wypłaty",StringComparison.OrdinalIgnoreCase))continue;
+        for(int i=3;i<=34;i++){
+          if(!rr.ContainsKey(i))continue;
+          var c=At(Cells(rr[i]),1);var str=Text(c);var iso=c==null?null:(string)c.Attribute(O+"date-value");
+          DateTime date;
+          if(!string.IsNullOrEmpty(iso)){
+            if(!DateTime.TryParseExact(iso,new[]{"yyyy-MM-dd","yyyy-MM-dd'T'HH:mm:ss"},Inv,DateTimeStyles.None,out date))
+              throw new InvalidDataException("Nieprawidłowa data w arkuszu wypłat, wiersz "+i+".");
+          }else if(str!="")date=Date(str);else continue;
+          date=date.Date;
+          if(p.Days.ContainsKey(date))throw new InvalidDataException("Powtórzona data w wypłatach: "+date.ToString("dd.MM.yyyy")+".");
+          p.Days.Add(date,i);
+        }
+        if(p.Days.Count>0)matches.Add(p);
+      }
+      if(matches.Count!=1)throw new InvalidDataException(matches.Count==0?
+        "Nie znaleziono obsługiwanego arkusza wypłat. Oczekiwano pracowników w C/D, utargów w G/K, dat w A3:A34 i podsumowania wypłat.":
+        "Znaleziono kilka arkuszy wypłat. Wybierz plik zawierający jeden właściwy arkusz miesiąca.");
+      return matches[0];
     }
     static bool NameIn(string text,string name) { return Regex.IsMatch(text,@"(?<![\p{L}\p{N}])"+Regex.Escape(name)+@"(?![\p{L}\p{N}])",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant); }
     static string Section(string text,IEnumerable<TfPerson> people) {

@@ -4,6 +4,10 @@ using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.Reflection;
+using System.Diagnostics;
+using System.Threading;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows.Forms;
 
 // Runs against the actual installed application assembly, not a mock UI.
@@ -14,6 +18,37 @@ class TelefactoryUiTests {
   static void Set(object o,string name,object value){o.GetType().GetField(name,Fields).SetValue(o,value);}
   static void Assert(bool b,string text){if(!b)throw new Exception(text);}
   static decimal Amount(object cell){return decimal.Parse(Convert.ToString(cell).Replace(" zł",""),NumberStyles.Number,CultureInfo.GetCultureInfo("pl-PL"));}
+  // A real Windows common-dialog smoke test: observe the modal file chooser
+  // on the UI thread, then cancel it. No desktop coordinates or SendKeys.
+  delegate bool EnumWindowsProc(IntPtr hwnd,IntPtr lParam);
+  [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+  [DllImport("user32.dll")] static extern bool EnumThreadWindows(uint id,EnumWindowsProc callback,IntPtr lParam);
+  [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr hwnd,StringBuilder text,int max);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+  [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hwnd,uint msg,IntPtr w,IntPtr l);
+  static void NativePicker(Control page,Button select){
+    bool seen=false;var thread=GetCurrentThreadId();var elapsed=Stopwatch.StartNew();
+    using(var timer=new System.Windows.Forms.Timer{Interval=150}){
+      timer.Tick+=(sender,e)=>{
+        EnumThreadWindows(thread,(hwnd,unused)=>{
+          var text=new StringBuilder(512);GetWindowText(hwnd,text,text.Capacity);
+          if(text.ToString().Contains("Wybierz miesięczny plik wypłat")){
+            if(IsWindowVisible(hwnd))seen=true;
+            if(seen||elapsed.ElapsedMilliseconds>5000)PostMessage(hwnd,0x0010,IntPtr.Zero,IntPtr.Zero);
+          }
+          return true;
+        },IntPtr.Zero);
+      };
+      timer.Start();select.PerformClick();timer.Stop();
+    }
+    WaitForLoad(page);
+    Assert(seen,"Clicking the actual browse button showed the native Windows file picker");
+  }
+  static void WaitForLoad(Control page){
+    var until=Stopwatch.StartNew();
+    while((bool)Get(page,"busy")&&until.ElapsedMilliseconds<15000){Application.DoEvents();Thread.Sleep(20);}
+    Application.DoEvents();Assert(!(bool)Get(page,"busy"),"Payroll loading completed");
+  }
   static void Edit(DataGridView g,int row,int col,string value){
     g.Focus();g.CurrentCell=g.Rows[row].Cells[col];g.BeginEdit(true);
     var edit=g.EditingControl as TextBox;Assert(edit!=null,"Editable text cell");edit.Text=value;
@@ -23,17 +58,40 @@ class TelefactoryUiTests {
     try{
       Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
       var asm=Assembly.LoadFrom(Path.Combine(args[0],"LockOn Pilot.exe"));asm.GetType("LockOn5.Program",true).GetMethod("PrepareEngine",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,null);var calc=asm.GetType("LockOn5.TfCalc",true);
-      var payroll=calc.GetMethod("Payroll").Invoke(null,new object[]{Path.Combine(args[1],"pay.ods")});
-      var scan=calc.GetMethod("ScanAll");var staff=Get(payroll,"People");
+      var valid=Path.Combine(args[1],"pay.ods");
+      var scan=calc.GetMethod("ScanAll");
       using(var page=(Control)Activator.CreateInstance(asm.GetType("LockOn5.TelefactoryPage",true),true))
       using(var form=new Form{ClientSize=new Size(1300,760),Text="Telefactory UI test"}){
-        Set(page,"pay",payroll);
+        form.Controls.Add(page);form.Show();Application.DoEvents();
+        var select=(Button)Get(page,"select");var load=(Button)Get(page,"load");
+        var path=(TextBox)Get(page,"payrollPath");var loadPath=(Button)Get(page,"loadPath");
+        var file=(Label)Get(page,"file");string error=null;int picked=0;
+        Set(page,"payrollError",(Action<string>)(message=>error=message));
+        Assert(select.Enabled&&!load.Enabled,"Initial payroll selection is enabled");
+        NativePicker(page,select);
+        Assert(Get(page,"pay")==null&&error==null&&select.Enabled,"Cancelling actual Windows file chooser leaves state unchanged");
+        Set(page,"payrollPicker",(Func<string>)(()=>{picked++;return valid;}));
+        select.PerformClick();WaitForLoad(page);
+        var payroll=Get(page,"pay");
+        Assert(picked==1&&payroll!=null&&load.Enabled&&file.Text.Contains("pay.ods")&&error==null,"Payroll browse button loads actual ODS and enables reports");
+        Assert(path.Text==Path.GetFullPath(valid),"Selected path displayed");
+        Set(page,"payrollPicker",(Func<string>)(()=>null));
+        select.PerformClick();WaitForLoad(page);
+        Assert(ReferenceEquals(payroll,Get(page,"pay"))&&load.Enabled,"Cancelling picker preserves payroll");
+        Set(page,"payrollPicker",(Func<string>)(()=>{throw new InvalidOperationException("Test dialog unavailable");}));
+        select.PerformClick();WaitForLoad(page);
+        Assert(error!=null&&error.Contains("Test dialog unavailable")&&select.Enabled&&ReferenceEquals(payroll,Get(page,"pay")),"Dialog failure is reported; existing payroll preserved");
+        error=null;path.Text=Path.Combine(args[1],"missing.ods");loadPath.PerformClick();WaitForLoad(page);
+        Assert(error!=null&&error.Contains("Plik nie istnieje")&&ReferenceEquals(payroll,Get(page,"pay")),"Path error is reported without clearing existing payroll");
+        error=null;path.Text="\""+valid+"\"";loadPath.PerformClick();WaitForLoad(page);
+        payroll=Get(page,"pay");Assert(payroll!=null&&load.Enabled&&error==null&&path.Text==Path.GetFullPath(valid),"Paste-path fallback loads payroll");
+        var staff=Get(payroll,"People");
         var reports=(IList)Get(page,"reports");var sales=(IList)Get(page,"sales");
         foreach(var path in Directory.GetFiles(args[1],"*Punkt*.ods"))foreach(var r in (IEnumerable)scan.Invoke(null,new object[]{path,staff})){reports.Add(r);foreach(var s in (IEnumerable)Get(r,"Sales"))sales.Add(s);}
         Set(page,"plans",calc.GetMethod("Preview").Invoke(null,new object[]{payroll,reports}));
         page.GetType().GetMethod("RefreshAll",Fields).Invoke(page,null);
         var grid=(DataGridView)Get(page,"grid");var correction=(DataGridView)Get(page,"correction");
-        form.Controls.Add(page);form.Show();Application.DoEvents();
+        Application.DoEvents();
         Assert(grid.Visible&&correction.Visible,"Both tables visible together");
         Assert(grid.Rows.Count==2&&correction.Rows.Count==1,"Only affected dates displayed");
         Assert(Amount(correction.Rows[0].Cells[2].Value)==4167m&&Amount(correction.Rows[0].Cells[4].Value)==948m&&Amount(correction.Rows[0].Cells[5].Value)==3219m,"Correct default deduction in the UI");
@@ -49,7 +107,7 @@ class TelefactoryUiTests {
         Assert(grid.Height>=60&&correction.Height>=60&&grid.Visible&&correction.Visible,"Both grids usable at small window size");
         form.Close();
       }
-      Console.WriteLine("Telefactory UI tests passed: direct editing, affected rows, commission and correction preview.");
+      Console.WriteLine("Telefactory UI tests passed: payroll button, cancel, picker failure, path fallback, direct editing, affected rows, commission and correction preview.");
       return 0;
     } catch(Exception e){Console.Error.WriteLine(e);return 1;}
   }

@@ -16,7 +16,11 @@ namespace LockOn5 {
     readonly Label reportCount=Ui.Lbl("0",18,true), phoneCount=Ui.Lbl("0",18,true), missingCount=Ui.Lbl("0",18,true), commission=Ui.Lbl("0,00 zł",18,true);
     readonly Label correctionHint=Ui.Lbl("",9,false,true);
     readonly DataGridView grid=new DataGridView(), correction=new DataGridView(); readonly TextBox threshold=new TextBox();
-    readonly Button select,load,clear,save;
+    readonly Button select,load,clear,save,loadPath;
+    readonly TextBox payrollPath=new TextBox();
+    // Seams for testing the production button/async import flow without automating OS dialogs.
+    Func<string> payrollPicker;
+    Action<string> payrollError;
     bool busy,dirty,rebuilding,syncing;
     static readonly CultureInfo Pl=CultureInfo.GetCultureInfo("pl-PL");
     static string Zl(decimal n){return n.ToString("N2",Pl)+" zł";}
@@ -26,12 +30,24 @@ namespace LockOn5 {
     public bool Editing { get {return grid.IsCurrentCellInEditMode||correction.IsCurrentCellInEditMode;} }
     public TelefactoryPage(){
       Name="TelefactoryPage";AccessibleName="Rozliczenia Telefactory";Dock=DockStyle.Fill;Margin=new Padding(0);BackColor=Color.Transparent;
-      var root=Ui.Table("100%","76 70 100% 48 32"); Controls.Add(root);
-      var toolbar=Ui.Table("32% 38% 30%","40 24");
+      var root=Ui.Table("100%","110 70 100% 48 32"); Controls.Add(root);
+      var toolbar=Ui.Table("32% 38% 30%","40 34 24");
+      payrollPicker=PickPayroll;
+      payrollError=message=>MessageBox.Show(DialogOwner(),message,"LockOn Pilot — plik wypłat",MessageBoxButtons.OK,MessageBoxIcon.Warning);
       select=Ui.Btn("Wybierz plik wypłat",Kind.Secondary,async()=>await ChoosePayroll(),"file");
       load=Ui.Btn("Dodaj zestawienia",Kind.Primary,async()=>await Import(),"folder");
       clear=Ui.Btn("Wyczyść import",Kind.Secondary,Clear);clear.Margin=new Padding(0);
-      toolbar.At(select,0,0);toolbar.At(load,1,0);toolbar.At(clear,2,0);toolbar.At(file,0,1,3);
+      select.Name="SelectPayroll"; select.CausesValidation=false;
+      loadPath=Ui.Btn("Wczytaj ze ścieżki",Kind.Secondary,async()=>await ChoosePayrollPath(payrollPath.Text),"file");
+      loadPath.Name="LoadPayrollPath";loadPath.CausesValidation=false;loadPath.Margin=new Padding(0);
+      payrollPath.Name="PayrollPath";payrollPath.AccessibleName="Ścieżka do pliku wypłat ODS";
+      payrollPath.KeyDown+=(s,e)=>{if(e.KeyCode==Keys.Enter){e.SuppressKeyPress=true;loadPath.PerformClick();}};
+      var pathBox=Ui.Box(payrollPath);
+      var tip=new ToolTip();tip.SetToolTip(payrollPath,"Wklej pełną ścieżkę do pliku .ods lub przeciągnij plik tutaj.");Disposed+=(s,e)=>tip.Dispose();
+      payrollPath.TextChanged+=(s,e)=>RefreshButtons();
+      toolbar.At(select,0,0);toolbar.At(load,1,0);toolbar.At(clear,2,0);
+      toolbar.At(pathBox,0,1,2);toolbar.At(loadPath,2,1);toolbar.At(file,0,2,3);
+      EnablePayrollDrop(this);EnablePayrollDrop(toolbar);EnablePayrollDrop(pathBox);EnablePayrollDrop(payrollPath);EnablePayrollDrop(file);
       var toolbarCard=Ui.CardOf(toolbar,6);toolbarCard.Margin=new Padding(0,0,0,Ui.S(6));root.At(toolbarCard,0,0);
       var metrics=Ui.Table("25% 25% 25% 25%","100%");
       Metric(metrics,0,"Wczytane zestawienia",reportCount);Metric(metrics,1,"Wykryte telefony",phoneCount);Metric(metrics,2,"Brak cen zakupu",missingCount);Metric(metrics,3,"Prowizja 10%",commission);
@@ -60,7 +76,7 @@ namespace LockOn5 {
       bottom.At(Ui.Lbl("* Bez progu zachowuje dotychczasową kwalifikację.",8.5f,false,true),2,0);
       save=Ui.Btn("Zapisz kopię wypłat",Kind.Primary,async()=>await Save(),"download");save.Margin=new Padding(0);bottom.At(save,3,0);root.At(bottom,0,3);root.At(status,0,4);
       threshold.TextChanged+=(s,e)=>{if(reports.Count>0)dirty=true;};
-      Tell("Wybierz oryginalny plik wypłat, a następnie zestawienia ODS.");RefreshAll();
+      Tell("Wybierz oryginalny plik wypłat ODS, wklej ścieżkę lub przeciągnij plik.");RefreshAll();
     }
     void Metric(TableLayoutPanel t,int col,string caption,Label amount){
       var x=Ui.Table("100%","22 100%");x.At(Ui.Lbl(caption,9,false,true),0,0);x.At(amount,0,1);
@@ -75,19 +91,78 @@ namespace LockOn5 {
     void Busy(bool b){busy=b;UseWaitCursor=b;RefreshButtons();}
     void RefreshButtons(){
       select.Enabled=!busy;load.Enabled=!busy&&pay!=null;clear.Enabled=!busy&&reports.Count>0;
+      payrollPath.Enabled=!busy;loadPath.Enabled=!busy&&!string.IsNullOrWhiteSpace(payrollPath.Text);
       // Let the save action commit the last edit and guide the user to missing fields.
       save.Enabled=!busy&&pay!=null&&sales.Count>0;
       threshold.Enabled=!busy;grid.Enabled=!busy;correction.Enabled=!busy;
     }
     bool ConfirmClear(){return !dirty||MessageBox.Show(this,"Usunąć wczytane zestawienia i wprowadzone zmiany?", "Rozliczenia Telefactory",MessageBoxButtons.YesNo,MessageBoxIcon.Question)==DialogResult.Yes;}
     void Clear(){if(busy||!ConfirmClear())return;grid.CancelEdit();correction.CancelEdit();reports.Clear();sales.Clear();plans.Clear();dirty=false;RefreshAll();Tell("Import wyczyszczony.");}
-    async Task ChoosePayroll(){
-      if(busy||!ConfirmClear())return;
-      using(var d=new OpenFileDialog{Title="Wybierz miesięczny plik wypłat",Filter="OpenDocument Spreadsheet (*.ods)|*.ods"}){
-        if(d.ShowDialog(this)!=DialogResult.OK)return;Busy(true);
-        try{var p=await Task.Run(()=>TfCalc.Payroll(d.FileName));pay=p;reports.Clear();sales.Clear();plans.Clear();dirty=false;file.Text=Path.GetFileName(p.Path);RefreshAll();Tell("Wybierz wszystkie dzienne zestawienia z tego miesiąca.");}
-        catch(Exception e){Tell(e.Message);}finally{Busy(false);}
+    IWin32Window DialogOwner(){return (IWin32Window)FindForm()??this;}
+    string ShowPayrollDialog(bool modern){
+      using(var d=new OpenFileDialog{
+        Title="Wybierz miesięczny plik wypłat (ODS)",Filter="Arkusze wypłat ODS (*.ods)|*.ods",
+        AutoUpgradeEnabled=modern,Multiselect=false,CheckFileExists=true,CheckPathExists=true,
+        DefaultExt="ods",RestoreDirectory=true,ValidateNames=true}){
+        if(pay!=null)d.InitialDirectory=Path.GetDirectoryName(pay.Path);
+        // Use the actual top-level application window, not the embedded page.
+        return d.ShowDialog(DialogOwner())==DialogResult.OK?d.FileName:null;
       }
+    }
+    string PickPayroll(){
+      // The standard Win32 chooser avoids Windows shell/IFileDialog problems
+      // on some installations. Fall back to the modern chooser if it fails.
+      try{return ShowPayrollDialog(false);}
+      catch(System.Runtime.InteropServices.COMException){return ShowPayrollDialog(true);}
+      catch(System.ComponentModel.Win32Exception){return ShowPayrollDialog(true);}
+      catch(InvalidOperationException){return ShowPayrollDialog(true);}
+    }
+    void ReportPayrollError(Exception error){
+      var message="Nie udało się wczytać pliku wypłat.\n"+error.GetBaseException().Message+
+        "\n\nWybierz oryginalny plik .ods lub wklej jego pełną ścieżkę.";
+      Tell("Nie wczytano pliku wypłat: "+error.GetBaseException().Message);
+      payrollError(message);
+    }
+    async Task ChoosePayroll(){
+      if(busy)return;
+      Busy(true);
+      try{
+        var path=payrollPicker();
+        if(!string.IsNullOrEmpty(path))await OpenPayroll(path);
+      }catch(Exception e){ReportPayrollError(e);}finally{Busy(false);}
+    }
+    async Task ChoosePayrollPath(string path){
+      if(busy)return;
+      Busy(true);
+      try{await OpenPayroll(path);}
+      catch(Exception e){ReportPayrollError(e);}finally{Busy(false);}
+    }
+    async Task OpenPayroll(string path){
+      path=(path??"").Trim().Trim('"');
+      if(string.IsNullOrWhiteSpace(path))throw new InvalidDataException("Podaj ścieżkę do pliku wypłat.");
+      path=Path.GetFullPath(path);
+      if(!string.Equals(Path.GetExtension(path),".ods",StringComparison.OrdinalIgnoreCase))
+        throw new InvalidDataException("Wybierz plik wypłat w formacie ODS (.ods), nie Excel ani PDF.");
+      if(!File.Exists(path))throw new FileNotFoundException("Plik nie istnieje lub nie można go odczytać.",path);
+      Tell("Wczytywanie pliku wypłat: "+Path.GetFileName(path)+"…");
+      var p=await Task.Run(()=>TfCalc.Payroll(path));
+      // A cancellation or invalid new file must not discard a previously loaded payroll.
+      if(!ConfirmClear()){Tell("Anulowano zmianę pliku wypłat.");return;}
+      grid.CancelEdit();correction.CancelEdit();
+      pay=p;reports.Clear();sales.Clear();plans.Clear();dirty=false;
+      payrollPath.Text=p.Path;file.Text="Wczytano: "+Path.GetFileName(p.Path);
+      file.AccessibleDescription=p.Path;RefreshAll();Tell("Wybierz wszystkie dzienne zestawienia z tego miesiąca.");
+    }
+    void EnablePayrollDrop(Control c){
+      c.AllowDrop=true;
+      c.DragEnter+=(s,e)=>{
+        var paths=e.Data.GetData(DataFormats.FileDrop) as string[];
+        e.Effect=!busy&&paths!=null&&paths.Length==1&&string.Equals(Path.GetExtension(paths[0]),".ods",StringComparison.OrdinalIgnoreCase)?DragDropEffects.Copy:DragDropEffects.None;
+      };
+      c.DragDrop+=async(s,e)=>{
+        var paths=e.Data.GetData(DataFormats.FileDrop) as string[];
+        if(paths!=null&&paths.Length==1)await ChoosePayrollPath(paths[0]);
+      };
     }
     async Task Import(){
       if(pay==null||busy||!grid.EndEdit()||!correction.EndEdit())return;

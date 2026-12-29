@@ -16,6 +16,6 @@ for data in [safe,app,payload]:
     assert b'GOCSPX-' not in data and 'GOCSPX-'.encode('utf-16le') not in data,'OAuth credential marker present'
     assert b'LockOn.NoGoogleData\0' in data,'Sanitized resource absent'
 version=re.search(r'AssemblyVersion\("(\d+\.\d+\.\d+)\.',pathlib.Path('Program.cs').read_text()).group(1)
-meta=dict(wersja=version,sha256=hashlib.sha256(setup).hexdigest(),rozmiar=len(setup),opis='Pełny instalator dla nowych użytkowników oraz aktualizacje w jednym pliku. Zintegrowany silnik GSM/VAPE i Telefactory; konfiguracja Google wczytywana lokalnie.',pilne=False)
+meta=dict(wersja=version,sha256=hashlib.sha256(setup).hexdigest(),rozmiar=len(setup),opis='Hotfix Telefactory: poprawiony wybór i odczyt pliku wypłat ODS, wklejanie ścieżki oraz przeciąganie pliku. Czytelny komunikat błędu bez utraty dotychczasowych rozliczeń.',pilne=False)
 pathlib.Path('wersja.json').write_text(json.dumps(meta,ensure_ascii=False,indent=2),encoding='utf-8')
 print('Verified full installer and sanitized embedded engine',version)
