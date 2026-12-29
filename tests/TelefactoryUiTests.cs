@@ -87,7 +87,7 @@ class TelefactoryUiTests {
         payroll=Get(page,"pay");Assert(payroll!=null&&load.Enabled&&error==null&&path.Text==Path.GetFullPath(valid),"Paste-path fallback loads payroll");
         var staff=Get(payroll,"People");
         var reports=(IList)Get(page,"reports");var sales=(IList)Get(page,"sales");
-        foreach(var path in Directory.GetFiles(args[1],"*Punkt*.ods"))foreach(var r in (IEnumerable)scan.Invoke(null,new object[]{path,staff})){reports.Add(r);foreach(var s in (IEnumerable)Get(r,"Sales"))sales.Add(s);}
+        foreach(var reportPath in Directory.GetFiles(args[1],"*Punkt*.ods"))foreach(var r in (IEnumerable)scan.Invoke(null,new object[]{reportPath,staff})){reports.Add(r);foreach(var s in (IEnumerable)Get(r,"Sales"))sales.Add(s);}
         Set(page,"plans",calc.GetMethod("Preview").Invoke(null,new object[]{payroll,reports}));
         page.GetType().GetMethod("RefreshAll",Fields).Invoke(page,null);
         var grid=(DataGridView)Get(page,"grid");var correction=(DataGridView)Get(page,"correction");
